@@ -3,7 +3,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 
-#pragma mark - Private Mesh Structs (兼容 arm64/arm64e)
+#pragma mark - Mesh Transform Structs (参考 2.0.1 网格折射)
 
 typedef struct {
     CGPoint from;
@@ -17,6 +17,7 @@ typedef struct {
 
 #pragma mark - Preference Keys
 
+static NSString *const kWCLNativeRedesignKey   = @"WCL_NativeRedesign_Enabled";
 static NSString *const kWCLTabEnabledKey       = @"WCL_TabGlass_Enabled";
 static NSString *const kWCLHideOrigTabBgKey    = @"WCL_TabHideOrigBg_Enabled";
 static NSString *const kWCLTabFloatingKey      = @"WCL_TabFloating_Enabled";
@@ -69,21 +70,21 @@ static UIColor *wcl_presetColor(NSInteger index, BOOL isOutgoing, CGFloat alpha)
         BOOL dark = (trait.userInterfaceStyle == UIUserInterfaceStyleDark);
         if (isOutgoing) {
             switch (index) {
-                case 1: return [UIColor colorWithRed:0.14 green:0.56 blue:0.98 alpha:alpha]; // 淡武刚
-                case 2: return [UIColor colorWithRed:0.62 green:0.36 blue:0.96 alpha:alpha]; // 琥珀紫
-                case 3: return [UIColor colorWithRed:0.96 green:0.40 blue:0.62 alpha:alpha]; // 玫瑰粉
-                case 4: return [UIColor colorWithWhite:(dark ? 0.95 : 1.0) alpha:alpha];     // 极简白
-                default: // 0: 微信绿
+                case 1: return [UIColor colorWithRed:0.14 green:0.56 blue:0.98 alpha:alpha];
+                case 2: return [UIColor colorWithRed:0.62 green:0.36 blue:0.96 alpha:alpha];
+                case 3: return [UIColor colorWithRed:0.96 green:0.40 blue:0.62 alpha:alpha];
+                case 4: return [UIColor colorWithWhite:(dark ? 0.95 : 1.0) alpha:alpha];
+                default:
                     return dark ? [UIColor colorWithRed:0.14 green:0.78 blue:0.42 alpha:alpha]
                                 : [UIColor colorWithRed:0.24 green:0.86 blue:0.46 alpha:alpha];
             }
         } else {
             switch (index) {
-                case 1: return [UIColor colorWithRed:0.18 green:0.60 blue:0.98 alpha:alpha]; // 淡蓝
-                case 2: return [UIColor colorWithRed:0.96 green:0.68 blue:0.24 alpha:alpha]; // 暖金
-                case 3: return [UIColor colorWithWhite:0.45 alpha:alpha];                   // 烟熏灰
-                default: // 0: 自适应通透
-                    return dark ? [UIColor colorWithWhite:1.0 alpha:alpha * 0.65]
+                case 1: return [UIColor colorWithRed:0.18 green:0.60 blue:0.98 alpha:alpha];
+                case 2: return [UIColor colorWithRed:0.96 green:0.68 blue:0.24 alpha:alpha];
+                case 3: return [UIColor colorWithWhite:0.45 alpha:alpha];
+                default:
+                    return dark ? [UIColor colorWithWhite:1.0 alpha:alpha * 0.60]
                                 : [UIColor colorWithWhite:1.0 alpha:alpha];
             }
         }
@@ -105,7 +106,7 @@ static UIViewController *wcl_topViewController(void) {
     return topVC;
 }
 
-#pragma mark - Mesh Refraction Builder (参考 2.0.1 cachedMeshTransform)
+#pragma mark - Mesh Refraction Builder
 
 static id wcl_createRefractionMesh(CGFloat strength) {
     if (strength <= 0.01) return nil;
@@ -120,8 +121,8 @@ static id wcl_createRefractionMesh(CGFloat strength) {
     id mesh = ((id (*)(id, SEL))objc_msgSend)(meshCls, meshSel);
     if (!mesh || ![mesh respondsToSelector:addVSel] || ![mesh respondsToSelector:addFSel]) return nil;
 
-    const int grid = 6; // 6x6 网格，兼顾流畅度与边缘折射弧度
-    CGFloat maxPull = 0.085 * strength;
+    const int grid = 6;
+    CGFloat maxPull = 0.095 * strength;
 
     for (int y = 0; y <= grid; y++) {
         for (int x = 0; x <= grid; x++) {
@@ -131,10 +132,9 @@ static id wcl_createRefractionMesh(CGFloat strength) {
             CGFloat dy = v - 0.5;
             CGFloat dist = sqrt(dx * dx + dy * dy);
 
-            // 边缘透镜折射：越靠近玻璃边缘，像素向内/外弯曲越明显，中心保持清晰可读
             CGFloat bend = 0.0;
             if (x > 0 && x < grid && y > 0 && y < grid && dist > 0.001) {
-                CGFloat edgeFactor = pow(MIN(dist * 2.0, 1.0), 2.2);
+                CGFloat edgeFactor = pow(MIN(dist * 2.0, 1.0), 2.0);
                 bend = maxPull * edgeFactor;
             }
             CGFloat tu = MAX(0.0, MIN(1.0, u - dx * bend * 2.0));
@@ -159,11 +159,10 @@ static id wcl_createRefractionMesh(CGFloat strength) {
             ((void (*)(id, SEL, WCLMeshFace))objc_msgSend)(mesh, addFSel, face);
         }
     }
-
     return mesh;
 }
 
-#pragma mark - Liquid Glass Core View (高通透 + 实时网格折射)
+#pragma mark - Liquid Glass Core View
 
 @interface WCLiquidGlassView : UIView
 @property (nonatomic, strong) UIVisualEffectView *blurView;
@@ -176,7 +175,6 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 @property (nonatomic, assign) CGFloat cachedMeshStrength;
 @property (nonatomic, assign) BOOL enableShadow;
 @property (nonatomic, strong) UIColor *glassTintColor;
-- (void)refreshAppearance;
 @end
 
 @implementation WCLiquidGlassView
@@ -187,7 +185,7 @@ static id wcl_createRefractionMesh(CGFloat strength) {
         self.userInteractionEnabled = NO;
         self.backgroundColor = [UIColor clearColor];
         _glassCornerRadius = 18.0;
-        _refractionStrength = 0.75;
+        _refractionStrength = 0.80;
         _cachedMeshStrength = -1.0;
         _enableShadow = YES;
 
@@ -198,7 +196,7 @@ static id wcl_createRefractionMesh(CGFloat strength) {
         [self addSubview:_blurView];
 
         _tintOverlay = [[UIView alloc] initWithFrame:CGRectZero];
-        _tintOverlay.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.06];
+        _tintOverlay.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.05];
         [_blurView.contentView addSubview:_tintOverlay];
 
         _topGlossLayer = [CAGradientLayer layer];
@@ -218,28 +216,28 @@ static id wcl_createRefractionMesh(CGFloat strength) {
         _refractionBorderGradient.mask = _refractionBorderMask;
         [_blurView.contentView.layer addSublayer:_refractionBorderGradient];
 
-        [self refreshAppearance];
+        [self wcl_refreshVisuals];
     }
     return self;
 }
 
 - (void)setGlassTintColor:(UIColor *)glassTintColor {
     _glassTintColor = glassTintColor;
-    self.tintOverlay.backgroundColor = glassTintColor ?: [UIColor colorWithWhite:1.0 alpha:0.06];
+    self.tintOverlay.backgroundColor = glassTintColor ?: [UIColor colorWithWhite:1.0 alpha:0.05];
 }
 
 - (void)setRefractionStrength:(CGFloat)refractionStrength {
     CGFloat clamped = MAX(0.0, MIN(1.0, refractionStrength));
     if (fabs(_refractionStrength - clamped) < 0.005 && _cachedMeshStrength >= 0) return;
     _refractionStrength = clamped;
-    [self refreshAppearance];
-    [self wcl_applyBackdropMeshIfNeeded];
+    [self wcl_refreshVisuals];
+    [self wcl_applyBackdropMesh];
 }
 
-- (void)refreshAppearance {
+- (void)wcl_refreshVisuals {
     CGFloat r = self.refractionStrength;
     self.topGlossLayer.colors = @[
-        (id)[UIColor colorWithWhite:1.0 alpha:0.46 * r].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.48 * r].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:0.08 * r].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
     ];
@@ -247,19 +245,17 @@ static id wcl_createRefractionMesh(CGFloat strength) {
         (id)[UIColor colorWithWhite:1.0 alpha:0.92 * r].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:0.20 * r].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:0.06 * r].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.68 * r].CGColor
+        (id)[UIColor colorWithWhite:1.0 alpha:0.70 * r].CGColor
     ];
     self.refractionBorderMask.lineWidth = 0.8 + 1.0 * r;
 }
 
-- (void)wcl_applyBackdropMeshIfNeeded {
+- (void)wcl_applyBackdropMesh {
     for (UIView *sub in self.blurView.subviews) {
         NSString *clsName = NSStringFromClass([sub class]);
-        // 剥离乳白雾面层，保留晶透感
         if ([clsName containsString:@"VisualEffectSubview"]) {
-            if (sub.alpha > 0.08) sub.alpha = 0.05;
+            if (sub.alpha > 0.06) sub.alpha = 0.04;
         }
-        // 给实时背景采集层挂上 CAMutableMeshTransform，实现滑动文字时的真实光学折射
         if ([clsName containsString:@"BackdropView"]) {
             if (fabs(self.cachedMeshStrength - self.refractionStrength) > 0.01) {
                 self.cachedMeshStrength = self.refractionStrength;
@@ -274,7 +270,7 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    [self wcl_applyBackdropMeshIfNeeded];
+    [self wcl_applyBackdropMesh];
 
     CGFloat radius = self.glassCornerRadius;
     self.blurView.frame = self.bounds;
@@ -338,18 +334,19 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return @"底栏与输入框";
-    if (section == 1) return @"聊天气泡与网格折射";
+    if (section == 0) return @"底栏与输入框（参考 WeChatStyle）";
+    if (section == 1) return @"聊天气泡与网格折射（参考 2.0.1）";
     return @"气泡颜色预设";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 2) return @"调整参数后返回聊天页滑动即可看到实时折射效果；长按底栏 1.2 秒也可呼出本页。";
+    if (section == 0) return @"「微信原生液态玻璃布局」开关修改后需重启微信生效。";
+    if (section == 2) return @"参数调节后返回聊天页滑动即可看到实时折射；长按底栏 1.2 秒也可呼出本页。";
     return nil;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 4;
+    if (section == 0) return 5;
     if (section == 1) return 4;
     return 2;
 }
@@ -382,10 +379,11 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 0) {
-        if (indexPath.row == 0) return [self wcl_switchCell:@"底栏液态玻璃" key:kWCLTabEnabledKey def:YES tag:100];
-        if (indexPath.row == 1) return [self wcl_switchCell:@"隐藏原微信底栏背景" key:kWCLHideOrigTabBgKey def:YES tag:101];
-        if (indexPath.row == 2) return [self wcl_switchCell:@"底栏悬浮胶囊样式" key:kWCLTabFloatingKey def:YES tag:102];
-        return [self wcl_switchCell:@"聊天输入框椭圆液态玻璃" key:kWCLInputEnabledKey def:YES tag:103];
+        if (indexPath.row == 0) return [self wcl_switchCell:@"微信原生液态玻璃布局（重启生效）" key:kWCLNativeRedesignKey def:YES tag:105];
+        if (indexPath.row == 1) return [self wcl_switchCell:@"底栏液态玻璃" key:kWCLTabEnabledKey def:YES tag:100];
+        if (indexPath.row == 2) return [self wcl_switchCell:@"透明化原微信底栏背景" key:kWCLHideOrigTabBgKey def:YES tag:101];
+        if (indexPath.row == 3) return [self wcl_switchCell:@"底栏悬浮胶囊样式" key:kWCLTabFloatingKey def:YES tag:102];
+        return [self wcl_switchCell:@"替换聊天输入框为椭圆液态玻璃" key:kWCLInputEnabledKey def:YES tag:103];
     }
     if (indexPath.section == 1) {
         if (indexPath.row == 0) return [self wcl_switchCell:@"聊天气泡液态玻璃" key:kWCLBubbleEnabledKey def:YES tag:104];
@@ -416,7 +414,7 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 }
 
 - (void)wcl_switchChanged:(UISwitch *)sw {
-    NSArray *keys = @[kWCLTabEnabledKey, kWCLHideOrigTabBgKey, kWCLTabFloatingKey, kWCLInputEnabledKey, kWCLBubbleEnabledKey];
+    NSArray *keys = @[kWCLTabEnabledKey, kWCLHideOrigTabBgKey, kWCLTabFloatingKey, kWCLInputEnabledKey, kWCLBubbleEnabledKey, kWCLNativeRedesignKey];
     NSInteger idx = sw.tag - 100;
     if (idx >= 0 && idx < (NSInteger)keys.count) {
         [[NSUserDefaults standardUserDefaults] setBool:sw.isOn forKey:keys[idx]];
@@ -448,7 +446,13 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 
 @end
 
-#pragma mark - 1. UITabBar Hook (彻底透明化原底栏 + 液态折射胶囊)
+#pragma mark - 1. WeChat 8.0.80 原生液态玻璃开关 (参考 WeChatStyle)
+
+static BOOL wcl_returnNativeRedesignEnabled(id self, SEL _cmd) {
+    return wcl_bool(kWCLNativeRedesignKey, YES);
+}
+
+#pragma mark - 2. UITabBar & MMTabBar Hook (彻底透明化原底栏 + 悬浮折射胶囊)
 
 @interface UITabBar (WCLiquidGlass)
 - (void)wcl_applyTabGlass;
@@ -459,10 +463,22 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 + (void)load {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        Method origM = class_getInstanceMethod(self, @selector(layoutSubviews));
-        Method swizM = class_getInstanceMethod(self, @selector(wcl_tabLayoutSubviews));
-        if (origM && swizM) method_exchangeImplementations(origM, swizM);
+        Method origL = class_getInstanceMethod(self, @selector(layoutSubviews));
+        Method swizL = class_getInstanceMethod(self, @selector(wcl_tabLayoutSubviews));
+        if (origL && swizL) method_exchangeImplementations(origL, swizL);
+
+        Method origB = class_getInstanceMethod(self, @selector(setBackgroundColor:));
+        Method swizB = class_getInstanceMethod(self, @selector(wcl_setTabBackgroundColor:));
+        if (origB && swizB) method_exchangeImplementations(origB, swizB);
     });
+}
+
+- (void)wcl_setTabBackgroundColor:(UIColor *)color {
+    if (wcl_bool(kWCLTabEnabledKey, YES) && wcl_bool(kWCLHideOrigTabBgKey, YES)) {
+        [self wcl_setTabBackgroundColor:[UIColor clearColor]];
+    } else {
+        [self wcl_setTabBackgroundColor:color];
+    }
 }
 
 - (void)wcl_tabLayoutSubviews {
@@ -507,12 +523,12 @@ static id wcl_createRefractionMesh(CGFloat strength) {
     BOOL floating = wcl_bool(kWCLTabFloatingKey, YES);
     BOOL shouldHideBg = enabled && hideOrig;
 
-    // 彻底清理 iOS 16 UITabBarAppearance 的不透明背景
     static const void *kAppKey = &kAppKey;
     if (shouldHideBg && !objc_getAssociatedObject(self, kAppKey)) {
+        self.opaque = NO;
         self.translucent = YES;
         self.clipsToBounds = NO;
-        self.backgroundColor = [UIColor clearColor];
+        [self wcl_setTabBackgroundColor:[UIColor clearColor]];
         self.backgroundImage = wcl_clearImage();
         self.shadowImage = wcl_clearImage();
         if (@available(iOS 15.0, *)) {
@@ -526,6 +542,14 @@ static id wcl_createRefractionMesh(CGFloat strength) {
         objc_setAssociatedObject(self, kAppKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 
+    // 清理外层 WCTabBarView 可能带有的不透明底色
+    if (shouldHideBg && self.superview) {
+        NSString *supCls = NSStringFromClass([self.superview class]);
+        if ([supCls containsString:@"TabBar"]) {
+            self.superview.backgroundColor = [UIColor clearColor];
+        }
+    }
+
     for (UIView *sub in self.subviews) {
         if (sub.tag == kWCLTabGlassTag) continue;
         NSString *cls = NSStringFromClass([sub class]);
@@ -533,8 +557,9 @@ static id wcl_createRefractionMesh(CGFloat strength) {
         if ([cls containsString:@"BarBackground"] || [cls containsString:@"Backdrop"] ||
             [cls containsString:@"VisualEffect"] || [cls containsString:@"LiquidGlassBG"] ||
             [sub isKindOfClass:[UIImageView class]] ||
-            CGRectGetWidth(sub.frame) >= CGRectGetWidth(self.bounds) - 2.0) {
+            CGRectGetWidth(sub.frame) >= CGRectGetWidth(self.bounds) - 4.0) {
             if (sub.hidden != shouldHideBg) sub.hidden = shouldHideBg;
+            if (shouldHideBg && sub.alpha != 0.0) sub.alpha = 0.0;
         }
     }
 
@@ -574,24 +599,37 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 
 @end
 
-#pragma mark - 2. 聊天输入框独立替换 (MMInputToolView + MMGrowTextView)
+#pragma mark - 3. 聊天输入框直接替换 (InputToolViewBar + MMInputToolView + MMGrowTextView)
 
+static void (*orig_inputBarLayout)(id, SEL) = NULL;
 static void (*orig_inputToolLayout)(id, SEL) = NULL;
 static void (*orig_growLayout)(id, SEL) = NULL;
 
-static void wcl_inputToolLayoutSubviews(UIView *self, SEL _cmd) {
-    if (orig_inputToolLayout) orig_inputToolLayout(self, _cmd);
+static void wcl_clearInputBarBackground(UIView *barView) {
     if (!wcl_bool(kWCLInputEnabledKey, YES)) return;
-
-    // 清理原微信输入栏外框背景，让聊天背景透出
-    self.backgroundColor = [UIColor clearColor];
-    for (UIView *sub in self.subviews) {
+    barView.backgroundColor = [UIColor clearColor];
+    barView.layer.backgroundColor = [UIColor clearColor].CGColor;
+    for (UIView *sub in barView.subviews) {
+        if (sub.tag == kWCLInputGlassTag) continue;
         NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"VisualEffect"] || [cls containsString:@"Background"] ||
-            ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= CGRectGetWidth(self.bounds) - 4.0)) {
+        if ([cls containsString:@"Button"] || [cls containsString:@"GrowText"] || [cls containsString:@"TextView"]) continue;
+        if ([cls containsString:@"VisualEffect"] || [cls containsString:@"Background"] || [cls containsString:@"Blur"] ||
+            ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= CGRectGetWidth(barView.bounds) - 10.0) ||
+            (CGRectGetWidth(sub.frame) >= CGRectGetWidth(barView.bounds) - 4.0 && CGRectGetHeight(sub.frame) <= 1.5)) {
             sub.hidden = YES;
+            sub.alpha = 0.0;
         }
     }
+}
+
+static void wcl_inputBarLayoutSubviews(UIView *self, SEL _cmd) {
+    if (orig_inputBarLayout) orig_inputBarLayout(self, _cmd);
+    wcl_clearInputBarBackground(self);
+}
+
+static void wcl_inputToolLayoutSubviews(UIView *self, SEL _cmd) {
+    if (orig_inputToolLayout) orig_inputToolLayout(self, _cmd);
+    wcl_clearInputBarBackground(self);
 }
 
 static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
@@ -608,12 +646,14 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
         return;
     }
 
-    // 隐藏微信原输入框白色/深色底图
+    // 彻底隐藏原微信输入框的白色/深色底框
     self.backgroundColor = [UIColor clearColor];
     self.layer.backgroundColor = [UIColor clearColor].CGColor;
+    self.layer.borderWidth = 0.0;
     for (UIView *sub in self.subviews) {
         if ([sub isKindOfClass:[UIImageView class]]) {
             sub.hidden = YES;
+            sub.alpha = 0.0;
         } else if ([sub isKindOfClass:[UITextView class]] || [sub isKindOfClass:[UITextField class]]) {
             sub.backgroundColor = [UIColor clearColor];
         }
@@ -637,25 +677,23 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     }
 }
 
-#pragma mark - 3. 聊天气泡高通透网格折射 (CommonMessageCellView)
+#pragma mark - 4. 聊天气泡高通透网格折射 (CommonMessageCellView & TextMessageCellView)
 
 static void (*orig_msgLayoutSubviews)(id, SEL) = NULL;
 static void (*orig_msgLayoutContent)(id, SEL) = NULL;
+static void (*orig_textLayoutContent)(id, SEL) = NULL;
 
 static UIImageView *wcl_findBubbleImageView(UIView *cellView) {
-    // 1. 优先查 m_bgImageView 实例变量
     Ivar ivar = class_getInstanceVariable([cellView class], "m_bgImageView");
     if (ivar) {
         id obj = object_getIvar(cellView, ivar);
         if ([obj isKindOfClass:[UIImageView class]]) return (UIImageView *)obj;
     }
-    // 2. 兜底查 KVC
     @try {
         id obj = [cellView valueForKey:@"m_bgImageView"];
         if ([obj isKindOfClass:[UIImageView class]]) return (UIImageView *)obj;
     } @catch (NSException *e) {}
 
-    // 3. 兜底扫描子视图中符合气泡尺寸的 UIImageView
     for (UIView *sub in cellView.subviews) {
         if ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= 34.0 && CGRectGetHeight(sub.frame) >= 30.0) {
             return (UIImageView *)sub;
@@ -678,7 +716,6 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
         return;
     }
 
-    // 仅隐藏底图本身，避免误伤挂在 bgImg 内部的子视图文字
     if (bgImg.subviews.count == 0) {
         if (bgImg.alpha != 0.0) bgImg.alpha = 0.0;
     } else {
@@ -720,7 +757,12 @@ static void wcl_msgLayoutContent(UIView *self, SEL _cmd) {
     wcl_updateBubbleGlass(self);
 }
 
-#pragma mark - 4. 微信原生设置页入口 (NewSettingViewController)
+static void wcl_textLayoutContent(UIView *self, SEL _cmd) {
+    if (orig_textLayoutContent) orig_textLayoutContent(self, _cmd);
+    wcl_updateBubbleGlass(self);
+}
+
+#pragma mark - 5. 微信原生设置页入口 (NewSettingViewController)
 
 static void (*orig_reloadTableData)(id, SEL) = NULL;
 
@@ -762,7 +804,7 @@ static void wcl_reloadTableData(id self, SEL _cmd) {
     }
 }
 
-#pragma mark - Constructor
+#pragma mark - Hook Helpers & Constructor
 
 static void wcl_hookMethod(const char *clsName, SEL sel, IMP newImp, IMP *origOut) {
     Class cls = NSClassFromString([NSString stringWithUTF8String:clsName]);
@@ -775,14 +817,39 @@ static void wcl_hookMethod(const char *clsName, SEL sel, IMP newImp, IMP *origOu
     }
 }
 
+static void wcl_hookClassMethod(const char *clsName, SEL sel, IMP newImp) {
+    Class cls = NSClassFromString([NSString stringWithUTF8String:clsName]);
+    if (!cls) return;
+    Class meta = object_getClass(cls);
+    Method m = class_getClassMethod(cls, sel);
+    if (!m) return;
+    if (!class_addMethod(meta, sel, newImp, method_getTypeEncoding(m))) {
+        method_setImplementation(m, newImp);
+    }
+}
+
 __attribute__((constructor))
 static void wcl_initHooks(void) {
-    wcl_hookMethod("CommonMessageCellView", @selector(layoutSubviews), (IMP)wcl_msgLayoutSubviews, (IMP *)&orig_msgLayoutSubviews);
-    wcl_hookMethod("CommonMessageCellView", NSSelectorFromString(@"layoutContentView"), (IMP)wcl_msgLayoutContent, (IMP *)&orig_msgLayoutContent);
+    // 1. 开启微信 8.0.80 原生液态玻璃布局标志
+    SEL redesignSel = NSSelectorFromString(@"isLiquidGlassRedesignEnabled");
+    wcl_hookClassMethod("WCUIConfig", redesignSel, (IMP)wcl_returnNativeRedesignEnabled);
+    wcl_hookMethod("WCUIConfig", redesignSel, (IMP)wcl_returnNativeRedesignEnabled, NULL);
 
+    SEL stateSel = NSSelectorFromString(@"enabled");
+    wcl_hookClassMethod("WCLiquidGlassRedesignState", stateSel, (IMP)wcl_returnNativeRedesignEnabled);
+    wcl_hookMethod("WCLiquidGlassRedesignState", stateSel, (IMP)wcl_returnNativeRedesignEnabled, NULL);
+
+    // 2. 聊天输入框替换
+    wcl_hookMethod("InputToolViewBar", @selector(layoutSubviews), (IMP)wcl_inputBarLayoutSubviews, (IMP *)&orig_inputBarLayout);
     wcl_hookMethod("MMInputToolView", @selector(layoutSubviews), (IMP)wcl_inputToolLayoutSubviews, (IMP *)&orig_inputToolLayout);
     wcl_hookMethod("MMGrowTextView", @selector(layoutSubviews), (IMP)wcl_growLayoutSubviews, (IMP *)&orig_growLayout);
 
+    // 3. 聊天气泡网格折射
+    wcl_hookMethod("CommonMessageCellView", @selector(layoutSubviews), (IMP)wcl_msgLayoutSubviews, (IMP *)&orig_msgLayoutSubviews);
+    wcl_hookMethod("CommonMessageCellView", NSSelectorFromString(@"layoutContentView"), (IMP)wcl_msgLayoutContent, (IMP *)&orig_msgLayoutContent);
+    wcl_hookMethod("TextMessageCellView", NSSelectorFromString(@"layoutContentView"), (IMP)wcl_textLayoutContent, (IMP *)&orig_textLayoutContent);
+
+    // 4. 原生设置页入口
     Class settingCls = NSClassFromString(@"NewSettingViewController");
     if (settingCls) {
         class_addMethod(settingCls, @selector(wcl_openSettingsFromWeChat), (IMP)wcl_openSettingsFromWeChat, "v@:");
