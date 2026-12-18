@@ -5,7 +5,7 @@
 #import <math.h>
 #import <stdlib.h>
 
-#pragma mark - Mesh Transform Structs
+#pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
 typedef struct {
     CGPoint from;
@@ -19,13 +19,21 @@ typedef struct {
 
 #pragma mark - Preference Keys
 
-static NSString *const kWCLTabEnabledKey       = @"WCL_TabGlass_Enabled";
-static NSString *const kWCLHideOrigTabBgKey    = @"WCL_TabHideOrigBg_Enabled";
+// 主页底栏（磨砂）
+static NSString *const kWCLTabHideBgKey        = @"WCL_TabHideOrigBg_Enabled";
+static NSString *const kWCLTabFrostEnabledKey  = @"WCL_TabFrost_Enabled";
 static NSString *const kWCLTabFloatingKey      = @"WCL_TabFloating_Enabled";
-static NSString *const kWCLInputEnabledKey     = @"WCL_InputGlass_Enabled";
+static NSString *const kWCLTabFrostAlphaKey    = @"WCL_TabFrost_Alpha";
+
+// 聊天窗口底栏与输入框（液态）
+static NSString *const kWCLChatBarClearBgKey   = @"WCL_ChatBarClearBg_Enabled";
+static NSString *const kWCLChatBarCapsuleKey   = @"WCL_ChatBarCapsule_Enabled";
+static NSString *const kWCLInputCapsuleKey     = @"WCL_InputCapsule_Enabled";
+static NSString *const kWCLChatBtnsGlassKey    = @"WCL_ChatBtnsGlass_Enabled";
+
+// 聊天气泡（液态胶囊）
 static NSString *const kWCLBubbleEnabledKey    = @"WCL_BubbleGlass_Enabled";
 static NSString *const kWCLMeshEnabledKey      = @"WCL_MeshRefract_Enabled";
-
 static NSString *const kWCLBubbleAlphaKey      = @"WCL_Bubble_Alpha";
 static NSString *const kWCLBubbleRefractKey    = @"WCL_Bubble_Refraction";
 static NSString *const kWCLBubbleRadiusKey     = @"WCL_Bubble_Radius";
@@ -34,29 +42,85 @@ static NSString *const kWCLBubbleInColorKey    = @"WCL_Bubble_InColorIdx";
 
 static NSString *const kWCLSettingsChangedNote = @"WCLiquidGlassSettingsDidChange";
 
-static const NSInteger kWCLTabGlassTag    = 952716;
-static const NSInteger kWCLInputGlassTag  = 952719;
+// View Tags
+static const NSInteger kWCLTabFrostTag    = 952716;
 static const NSInteger kWCLBubbleGlassTag = 952718;
+static const NSInteger kWCLInputGlassTag  = 952719;
+static const NSInteger kWCLChatBarTag     = 952720;
+static const NSInteger kWCLChatBtnTag     = 952721;
 
-#pragma mark - Settings Helper
+// Associated Object Keys
+static const char kWCLHiddenByUsKey     = 0;
+static const char kWCLOrigAlphaKey      = 0;
+static const char kWCLOrigImgKey        = 0;
+static const char kWCLTabInitKey        = 0;
+static const char kWCLTabBusyKey        = 0;
+static const char kWCLTabOrigAppKey     = 0;
+static const char kWCLTabOrigBgImgKey   = 0;
+static const char kWCLTabOrigShImgKey   = 0;
+static const char kWCLTabOrigTransKey   = 0;
+static const char kWCLTabOrigOpaqueKey  = 0;
+static const char kWCLInputInitKey      = 0;
 
-static BOOL wcl_bool(NSString *key, BOOL def) {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+#pragma mark - Cached Preferences
+
+typedef struct {
+    BOOL tabHideBg;
+    BOOL tabFrostEnabled;
+    BOOL tabFloating;
+    CGFloat tabFrostAlpha;
+
+    BOOL chatBarClearBg;
+    BOOL chatBarCapsule;
+    BOOL inputCapsule;
+    BOOL chatBtnsGlass;
+
+    BOOL bubbleEnabled;
+    BOOL meshEnabled;
+    CGFloat bubbleAlpha;
+    CGFloat refractionStrength;
+    CGFloat bubbleMaxRadius;
+    NSInteger bubbleOutColorIdx;
+    NSInteger bubbleInColorIdx;
+} WCLPrefs;
+
+static WCLPrefs gPrefs;
+
+static BOOL wcl_udBool(NSUserDefaults *ud, NSString *key, BOOL def) {
     return ([ud objectForKey:key] == nil) ? def : [ud boolForKey:key];
 }
 
-static CGFloat wcl_float(NSString *key, CGFloat def) {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+static CGFloat wcl_udFloat(NSUserDefaults *ud, NSString *key, CGFloat def) {
     return ([ud objectForKey:key] == nil) ? def : (CGFloat)[ud doubleForKey:key];
 }
 
-static NSInteger wcl_int(NSString *key, NSInteger def) {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+static NSInteger wcl_udInt(NSUserDefaults *ud, NSString *key, NSInteger def) {
     return ([ud objectForKey:key] == nil) ? def : [ud integerForKey:key];
 }
 
+static void wcl_loadPrefs(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    gPrefs.tabHideBg          = wcl_udBool(ud, kWCLTabHideBgKey, YES);
+    gPrefs.tabFrostEnabled    = wcl_udBool(ud, kWCLTabFrostEnabledKey, YES);
+    gPrefs.tabFloating        = wcl_udBool(ud, kWCLTabFloatingKey, YES);
+    gPrefs.tabFrostAlpha      = wcl_udFloat(ud, kWCLTabFrostAlphaKey, 0.14);
+
+    gPrefs.chatBarClearBg     = wcl_udBool(ud, kWCLChatBarClearBgKey, YES);
+    gPrefs.chatBarCapsule     = wcl_udBool(ud, kWCLChatBarCapsuleKey, NO);
+    gPrefs.inputCapsule       = wcl_udBool(ud, kWCLInputCapsuleKey, YES);
+    gPrefs.chatBtnsGlass      = wcl_udBool(ud, kWCLChatBtnsGlassKey, YES);
+
+    gPrefs.bubbleEnabled      = wcl_udBool(ud, kWCLBubbleEnabledKey, YES);
+    gPrefs.meshEnabled        = wcl_udBool(ud, kWCLMeshEnabledKey, NO);
+    gPrefs.bubbleAlpha        = wcl_udFloat(ud, kWCLBubbleAlphaKey, 0.14);
+    gPrefs.refractionStrength = wcl_udFloat(ud, kWCLBubbleRefractKey, 0.80);
+    gPrefs.bubbleMaxRadius    = wcl_udFloat(ud, kWCLBubbleRadiusKey, 22.0);
+    gPrefs.bubbleOutColorIdx  = wcl_udInt(ud, kWCLBubbleOutColorKey, 0);
+    gPrefs.bubbleInColorIdx   = wcl_udInt(ud, kWCLBubbleInColorKey, 0);
+}
+
 static void wcl_notifyChanged(void) {
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    wcl_loadPrefs();
     [[NSNotificationCenter defaultCenter] postNotificationName:kWCLSettingsChangedNote object:nil];
 }
 
@@ -67,26 +131,45 @@ static UIImage *wcl_clearImage(void) {
     return img;
 }
 
+static void wcl_setViewHiddenByUs(UIView *v, BOOL hide) {
+    if (!v) return;
+    BOOL hiddenByUs = [objc_getAssociatedObject(v, &kWCLHiddenByUsKey) boolValue];
+    if (hide) {
+        if (!hiddenByUs) {
+            objc_setAssociatedObject(v, &kWCLHiddenByUsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(v, &kWCLOrigAlphaKey, @(v.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (!v.hidden) v.hidden = YES;
+        if (v.alpha != 0.0) v.alpha = 0.0;
+    } else if (hiddenByUs) {
+        NSNumber *origAlpha = objc_getAssociatedObject(v, &kWCLOrigAlphaKey);
+        v.hidden = NO;
+        v.alpha = origAlpha ? (CGFloat)[origAlpha doubleValue] : 1.0;
+        objc_setAssociatedObject(v, &kWCLHiddenByUsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(v, &kWCLOrigAlphaKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
 static UIColor *wcl_presetColor(NSInteger index, BOOL isOutgoing, CGFloat alpha) {
     return [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull trait) {
         BOOL dark = (trait.userInterfaceStyle == UIUserInterfaceStyleDark);
         if (isOutgoing) {
             switch (index) {
-                case 1: return [UIColor colorWithRed:0.14 green:0.56 blue:0.98 alpha:alpha];
-                case 2: return [UIColor colorWithRed:0.62 green:0.36 blue:0.96 alpha:alpha];
-                case 3: return [UIColor colorWithRed:0.96 green:0.40 blue:0.62 alpha:alpha];
-                case 4: return [UIColor colorWithWhite:(dark ? 0.95 : 1.0) alpha:alpha];
+                case 1: return [UIColor colorWithRed:0.14 green:0.56 blue:0.98 alpha:alpha]; // 冰蓝
+                case 2: return [UIColor colorWithRed:0.62 green:0.36 blue:0.96 alpha:alpha]; // 紫晶
+                case 3: return [UIColor colorWithRed:0.96 green:0.40 blue:0.62 alpha:alpha]; // 玫粉
+                case 4: return [UIColor colorWithWhite:(dark ? 0.95 : 1.0) alpha:alpha];     // 晶白
                 default:
-                    return dark ? [UIColor colorWithRed:0.14 green:0.78 blue:0.42 alpha:alpha]
-                                : [UIColor colorWithRed:0.24 green:0.86 blue:0.46 alpha:alpha];
+                    return dark ? [UIColor colorWithRed:0.16 green:0.80 blue:0.44 alpha:alpha]
+                                : [UIColor colorWithRed:0.24 green:0.88 blue:0.48 alpha:alpha];
             }
         } else {
             switch (index) {
-                case 1: return [UIColor colorWithRed:0.18 green:0.60 blue:0.98 alpha:alpha];
-                case 2: return [UIColor colorWithRed:0.96 green:0.68 blue:0.24 alpha:alpha];
-                case 3: return [UIColor colorWithWhite:0.45 alpha:alpha];
+                case 1: return [UIColor colorWithRed:0.20 green:0.62 blue:0.98 alpha:alpha]; // 淡蓝
+                case 2: return [UIColor colorWithRed:0.96 green:0.68 blue:0.24 alpha:alpha]; // 暖金
+                case 3: return [UIColor colorWithWhite:0.46 alpha:alpha];                   // 烟灰
                 default:
-                    return dark ? [UIColor colorWithWhite:1.0 alpha:alpha * 0.60]
+                    return dark ? [UIColor colorWithWhite:1.0 alpha:alpha * 0.65]
                                 : [UIColor colorWithWhite:1.0 alpha:alpha];
             }
         }
@@ -108,7 +191,7 @@ static UIViewController *wcl_topViewController(void) {
     return topVC;
 }
 
-#pragma mark - Safe Mesh Refraction Builder
+#pragma mark - Cached Safe Mesh Refraction Builder
 
 static BOOL wcl_meshSignatureMatches(Class meshCls, SEL addVSel, SEL addFSel) {
     Method addVM = class_getInstanceMethod(meshCls, addVSel);
@@ -130,24 +213,42 @@ static BOOL wcl_meshSignatureMatches(Class meshCls, SEL addVSel, SEL addFSel) {
     return (vSize == sizeof(WCLMeshVertex) && fSize == sizeof(WCLMeshFace));
 }
 
-static id wcl_createRefractionMesh(CGFloat strength) {
+static id wcl_cachedRefractionMesh(CGFloat strength) {
     if (strength <= 0.01) return nil;
-    Class meshCls = NSClassFromString(@"CAMutableMeshTransform");
-    if (!meshCls) return nil;
+    NSInteger bucket = (NSInteger)lround(MAX(0.0, MIN(1.0, strength)) * 20.0);
+    if (bucket <= 0) return nil;
 
+    static NSMutableDictionary<NSNumber *, id> *cache = nil;
+    static BOOL checked = NO;
+    static BOOL supported = NO;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cache = [NSMutableDictionary dictionary];
+    });
+
+    id existing = cache[@(bucket)];
+    if (existing) return existing;
+
+    Class meshCls = NSClassFromString(@"CAMutableMeshTransform");
     SEL meshSel = NSSelectorFromString(@"meshTransform");
     SEL addVSel = NSSelectorFromString(@"addVertex:");
     SEL addFSel = NSSelectorFromString(@"addFace:");
-    if (![meshCls respondsToSelector:meshSel]) return nil;
-    if (!wcl_meshSignatureMatches(meshCls, addVSel, addFSel)) return nil;
 
-    id mesh = nil;
+    if (!checked) {
+        checked = YES;
+        supported = (meshCls != Nil &&
+                     [meshCls respondsToSelector:meshSel] &&
+                     wcl_meshSignatureMatches(meshCls, addVSel, addFSel));
+    }
+    if (!supported) return nil;
+
+    CGFloat qStrength = (CGFloat)bucket / 20.0;
     @try {
-        mesh = ((id (*)(id, SEL))objc_msgSend)(meshCls, meshSel);
+        id mesh = ((id (*)(id, SEL))objc_msgSend)(meshCls, meshSel);
         if (!mesh) return nil;
 
-        const int grid = 6;
-        CGFloat maxPull = 0.085 * strength;
+        const int grid = 4; // 4x4 缓存网格，兼顾边缘折射弧度与滚动帧率
+        CGFloat maxPull = 0.075 * qStrength;
 
         for (int y = 0; y <= grid; y++) {
             for (int x = 0; x <= grid; x++) {
@@ -183,40 +284,46 @@ static id wcl_createRefractionMesh(CGFloat strength) {
         }
 
         [mesh setValue:@0 forKey:@"subdivisionSteps"];
-        return [mesh copy];
-    } @catch (NSException *e) {
-        return nil;
-    }
+        id copied = [mesh copy];
+        if (copied) {
+            cache[@(bucket)] = copied;
+            return copied;
+        }
+    } @catch (NSException *e) {}
+    return nil;
 }
 
-#pragma mark - Liquid Glass Core View
+#pragma mark - View A: WCDFrostedBarView (主页底栏专用磨砂 · 参考 WeChatStyle WCDFauxGlassView)
 
-@interface WCLiquidGlassView : UIView
+@interface WCDFrostedBarView : UIView
 @property (nonatomic, strong) UIVisualEffectView *blurView;
 @property (nonatomic, strong) UIView *tintOverlay;
-@property (nonatomic, strong) CAGradientLayer *topGlossLayer;
-@property (nonatomic, strong) CAGradientLayer *refractionBorderGradient;
-@property (nonatomic, strong) CAShapeLayer *refractionBorderMask;
+@property (nonatomic, strong) CAShapeLayer *borderLayer;
 @property (nonatomic, assign) CGFloat glassCornerRadius;
-@property (nonatomic, assign) CGFloat refractionStrength;
-@property (nonatomic, assign) CGFloat cachedMeshStrength;
-@property (nonatomic, assign) BOOL meshApplied;
+@property (nonatomic, assign) CGFloat appliedCornerRadius;
+@property (nonatomic, assign) CGRect appliedBounds;
+@property (nonatomic, assign) CGFloat frostAlpha;
+@property (nonatomic, assign) CGFloat appliedFrostAlpha;
 @property (nonatomic, assign) BOOL enableShadow;
-@property (nonatomic, strong) UIColor *glassTintColor;
+@property (nonatomic, assign) BOOL appliedShadow;
+- (void)updateFrostAppearance;
 @end
 
-@implementation WCLiquidGlassView
+@implementation WCDFrostedBarView
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
         self.userInteractionEnabled = NO;
         self.backgroundColor = [UIColor clearColor];
-        _glassCornerRadius = 18.0;
-        _refractionStrength = 0.80;
-        _cachedMeshStrength = -1.0;
-        _meshApplied = NO;
+        self.clipsToBounds = NO;
+        _glassCornerRadius = 27.0;
+        _appliedCornerRadius = -1.0;
+        _appliedBounds = CGRectNull;
+        _frostAlpha = 0.14;
+        _appliedFrostAlpha = -1.0;
         _enableShadow = YES;
+        _appliedShadow = NO;
 
         UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
         _blurView = [[UIVisualEffectView alloc] initWithEffect:blur];
@@ -225,88 +332,36 @@ static id wcl_createRefractionMesh(CGFloat strength) {
         [self addSubview:_blurView];
 
         _tintOverlay = [[UIView alloc] initWithFrame:CGRectZero];
-        _tintOverlay.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.05];
+        _tintOverlay.userInteractionEnabled = NO;
         [_blurView.contentView addSubview:_tintOverlay];
 
-        _topGlossLayer = [CAGradientLayer layer];
-        _topGlossLayer.locations = @[@0.0, @0.35, @1.0];
-        _topGlossLayer.startPoint = CGPointMake(0.5, 0.0);
-        _topGlossLayer.endPoint = CGPointMake(0.5, 0.55);
-        [_blurView.contentView.layer addSublayer:_topGlossLayer];
+        _borderLayer = [CAShapeLayer layer];
+        _borderLayer.fillColor = [UIColor clearColor].CGColor;
+        CGFloat scale = MAX([UIScreen mainScreen].scale, 1.0);
+        _borderLayer.lineWidth = 1.0 / scale;
+        [_blurView.contentView.layer addSublayer:_borderLayer];
 
-        _refractionBorderGradient = [CAGradientLayer layer];
-        _refractionBorderGradient.locations = @[@0.0, @0.30, @0.70, @1.0];
-        _refractionBorderGradient.startPoint = CGPointMake(0.0, 0.0);
-        _refractionBorderGradient.endPoint = CGPointMake(1.0, 1.0);
-
-        _refractionBorderMask = [CAShapeLayer layer];
-        _refractionBorderMask.fillColor = [UIColor clearColor].CGColor;
-        _refractionBorderMask.strokeColor = [UIColor whiteColor].CGColor;
-        _refractionBorderGradient.mask = _refractionBorderMask;
-        [_blurView.contentView.layer addSublayer:_refractionBorderGradient];
-
-        [self wcl_refreshVisuals];
+        [self updateFrostAppearance];
     }
     return self;
 }
 
-- (void)setGlassTintColor:(UIColor *)glassTintColor {
-    _glassTintColor = glassTintColor;
-    self.tintOverlay.backgroundColor = glassTintColor ?: [UIColor colorWithWhite:1.0 alpha:0.05];
+- (void)updateFrostAppearance {
+    BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    CGFloat a = MAX(0.0, MIN(0.65, self.frostAlpha));
+    self.tintOverlay.backgroundColor = dark
+        ? [UIColor colorWithWhite:0.12 alpha:a]
+        : [UIColor colorWithWhite:1.0 alpha:a];
+    self.borderLayer.strokeColor = dark
+        ? [UIColor colorWithWhite:1.0 alpha:0.16].CGColor
+        : [UIColor colorWithWhite:1.0 alpha:0.42].CGColor;
+    self.appliedFrostAlpha = a;
 }
 
-- (void)setRefractionStrength:(CGFloat)refractionStrength {
-    CGFloat clamped = MAX(0.0, MIN(1.0, refractionStrength));
-    if (fabs(_refractionStrength - clamped) < 0.005 && _cachedMeshStrength >= 0) return;
-    _refractionStrength = clamped;
-    [self wcl_refreshVisuals];
-    [self wcl_applyBackdropMesh];
-}
-
-- (void)wcl_refreshVisuals {
-    CGFloat r = self.refractionStrength;
-    self.topGlossLayer.colors = @[
-        (id)[UIColor colorWithWhite:1.0 alpha:0.48 * r].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.08 * r].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
-    ];
-    self.refractionBorderGradient.colors = @[
-        (id)[UIColor colorWithWhite:1.0 alpha:0.92 * r].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.20 * r].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.06 * r].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.70 * r].CGColor
-    ];
-    self.refractionBorderMask.lineWidth = 0.8 + 1.0 * r;
-}
-
-- (void)wcl_applyBackdropMesh {
-    BOOL wantMesh = wcl_bool(kWCLMeshEnabledKey, NO) && !CGRectIsEmpty(self.bounds) && (self.refractionStrength > 0.01);
-
-    for (UIView *sub in self.blurView.subviews) {
-        NSString *clsName = NSStringFromClass([sub class]);
-        if ([clsName containsString:@"VisualEffectSubview"]) {
-            if (sub.alpha > 0.06) sub.alpha = 0.04;
-        }
-        if ([clsName containsString:@"BackdropView"]) {
-            if (wantMesh) {
-                if (!self.meshApplied || fabs(self.cachedMeshStrength - self.refractionStrength) > 0.01) {
-                    id mesh = wcl_createRefractionMesh(self.refractionStrength);
-                    if (mesh) {
-                        @try {
-                            [sub.layer setValue:mesh forKey:@"meshTransform"];
-                            self.meshApplied = YES;
-                            self.cachedMeshStrength = self.refractionStrength;
-                        } @catch (NSException *e) {}
-                    }
-                }
-            } else if (self.meshApplied) {
-                @try {
-                    [sub.layer setValue:nil forKey:@"meshTransform"];
-                } @catch (NSException *e) {}
-                self.meshApplied = NO;
-                self.cachedMeshStrength = -1.0;
-            }
-        }
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self updateFrostAppearance];
     }
 }
 
@@ -314,35 +369,276 @@ static id wcl_createRefractionMesh(CGFloat strength) {
     [super layoutSubviews];
     if (CGRectIsEmpty(self.bounds)) return;
 
-    [self wcl_applyBackdropMesh];
+    BOOL geoChanged = (!CGRectEqualToRect(self.bounds, self.appliedBounds) ||
+                       fabs(self.glassCornerRadius - self.appliedCornerRadius) > 0.1 ||
+                       self.enableShadow != self.appliedShadow);
+    if (fabs(self.frostAlpha - self.appliedFrostAlpha) > 0.005) {
+        [self updateFrostAppearance];
+    }
+    if (!geoChanged) return;
 
-    CGFloat radius = self.glassCornerRadius;
+    self.appliedBounds = self.bounds;
+    self.appliedCornerRadius = self.glassCornerRadius;
+    self.appliedShadow = self.enableShadow;
+
+    CGFloat r = self.glassCornerRadius;
     self.blurView.frame = self.bounds;
-    self.blurView.layer.cornerRadius = radius;
+    self.blurView.layer.cornerRadius = r;
     self.tintOverlay.frame = self.blurView.bounds;
-    self.topGlossLayer.frame = self.blurView.bounds;
-    self.refractionBorderGradient.frame = self.blurView.bounds;
-    self.refractionBorderMask.frame = self.blurView.bounds;
+    self.borderLayer.frame = self.blurView.bounds;
 
-    if (radius > 0.0) {
-        CGFloat inset = self.refractionBorderMask.lineWidth * 0.5;
+    if (r > 0.0) {
+        CGFloat inset = self.borderLayer.lineWidth * 0.5;
         CGRect rect = CGRectInset(self.blurView.bounds, inset, inset);
         if (!CGRectIsEmpty(rect)) {
-            UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
-            self.refractionBorderMask.path = path.CGPath;
+            self.borderLayer.path = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:r].CGPath;
         }
     } else {
         UIBezierPath *line = [UIBezierPath bezierPath];
         [line moveToPoint:CGPointMake(0, 0.5)];
         [line addLineToPoint:CGPointMake(self.bounds.size.width, 0.5)];
-        self.refractionBorderMask.path = line.CGPath;
+        self.borderLayer.path = line.CGPath;
+    }
+
+    if (self.enableShadow && r > 0.0) {
+        self.layer.shadowColor = [UIColor blackColor].CGColor;
+        self.layer.shadowOpacity = 0.10;
+        self.layer.shadowOffset = CGSizeMake(0, 4);
+        self.layer.shadowRadius = 10;
+        self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:r].CGPath;
+    } else {
+        self.layer.shadowOpacity = 0.0;
+        self.layer.shadowPath = nil;
+    }
+}
+
+@end
+
+#pragma mark - View B: WCLLiquidCapsuleView (聊天底栏/输入框/气泡专用液态胶囊)
+
+@interface WCLLiquidCapsuleView : UIView
+@property (nonatomic, strong) UIVisualEffectView *blurView;
+@property (nonatomic, strong) UIView *tintOverlay;
+@property (nonatomic, strong) CAGradientLayer *topGlossLayer;
+@property (nonatomic, strong) CAGradientLayer *bottomCausticLayer;
+@property (nonatomic, strong) CAGradientLayer *outerRefractionGradient;
+@property (nonatomic, strong) CAShapeLayer *outerRefractionMask;
+@property (nonatomic, strong) CAShapeLayer *innerRimLayer;
+
+@property (nonatomic, assign) BOOL capsuleMode;
+@property (nonatomic, assign) CGFloat maxCornerRadius;
+@property (nonatomic, assign) CGFloat refractionStrength;
+@property (nonatomic, assign) BOOL meshEnabled;
+@property (nonatomic, assign) BOOL enableShadow;
+@property (nonatomic, strong) UIColor *glassTintColor;
+
+@property (nonatomic, assign) CGRect appliedBounds;
+@property (nonatomic, assign) CGFloat appliedRadius;
+@property (nonatomic, assign) CGFloat appliedRefract;
+@property (nonatomic, assign) CGFloat appliedMeshStrength;
+@property (nonatomic, assign) BOOL appliedMeshState;
+@property (nonatomic, assign) BOOL appliedShadow;
+@property (nonatomic, assign) NSInteger appliedColorIdx;
+@property (nonatomic, assign) BOOL appliedOutgoing;
+@property (nonatomic, assign) CGFloat appliedTintAlpha;
+
+- (void)refreshOpticalLayers;
+- (void)applyBackdropMeshIfNeeded;
+@end
+
+@implementation WCLLiquidCapsuleView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.userInteractionEnabled = NO;
+        self.backgroundColor = [UIColor clearColor];
+        self.clipsToBounds = NO;
+
+        _capsuleMode = YES;
+        _maxCornerRadius = 22.0;
+        _refractionStrength = 0.80;
+        _meshEnabled = NO;
+        _enableShadow = YES;
+
+        _appliedBounds = CGRectNull;
+        _appliedRadius = -1.0;
+        _appliedRefract = -1.0;
+        _appliedMeshStrength = -1.0;
+        _appliedMeshState = NO;
+        _appliedShadow = NO;
+        _appliedColorIdx = -99;
+        _appliedOutgoing = NO;
+        _appliedTintAlpha = -1.0;
+
+        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+        _blurView = [[UIVisualEffectView alloc] initWithEffect:blur];
+        _blurView.clipsToBounds = YES;
+        _blurView.layer.cornerCurve = kCACornerCurveContinuous;
+        [self addSubview:_blurView];
+
+        _tintOverlay = [[UIView alloc] initWithFrame:CGRectZero];
+        _tintOverlay.userInteractionEnabled = NO;
+        _tintOverlay.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.06];
+        [_blurView.contentView addSubview:_tintOverlay];
+
+        // 1. 顶部液态弧面高光
+        _topGlossLayer = [CAGradientLayer layer];
+        _topGlossLayer.locations = @[@0.0, @0.32, @1.0];
+        _topGlossLayer.startPoint = CGPointMake(0.5, 0.0);
+        _topGlossLayer.endPoint = CGPointMake(0.5, 0.52);
+        [_blurView.contentView.layer addSublayer:_topGlossLayer];
+
+        // 2. 底部柔和焦散反光
+        _bottomCausticLayer = [CAGradientLayer layer];
+        _bottomCausticLayer.locations = @[@0.0, @0.65, @1.0];
+        _bottomCausticLayer.startPoint = CGPointMake(0.5, 0.45);
+        _bottomCausticLayer.endPoint = CGPointMake(0.5, 1.0);
+        [_blurView.contentView.layer addSublayer:_bottomCausticLayer];
+
+        // 3. 外层 45° 光学折射描边（模拟玻璃厚度 Fresnel 高光）
+        _outerRefractionGradient = [CAGradientLayer layer];
+        _outerRefractionGradient.locations = @[@0.0, @0.28, @0.72, @1.0];
+        _outerRefractionGradient.startPoint = CGPointMake(0.0, 0.0);
+        _outerRefractionGradient.endPoint = CGPointMake(1.0, 1.0);
+        _outerRefractionMask = [CAShapeLayer layer];
+        _outerRefractionMask.fillColor = [UIColor clearColor].CGColor;
+        _outerRefractionMask.strokeColor = [UIColor whiteColor].CGColor;
+        _outerRefractionGradient.mask = _outerRefractionMask;
+        [_blurView.contentView.layer addSublayer:_outerRefractionGradient];
+
+        // 4. 内侧微弱倒角光环
+        _innerRimLayer = [CAShapeLayer layer];
+        _innerRimLayer.fillColor = [UIColor clearColor].CGColor;
+        _innerRimLayer.lineWidth = 0.6;
+        [_blurView.contentView.layer addSublayer:_innerRimLayer];
+
+        [self refreshOpticalLayers];
+    }
+    return self;
+}
+
+- (void)setGlassTintColor:(UIColor *)glassTintColor {
+    _glassTintColor = glassTintColor;
+    self.tintOverlay.backgroundColor = glassTintColor ?: [UIColor colorWithWhite:1.0 alpha:0.06];
+}
+
+- (void)refreshOpticalLayers {
+    CGFloat r = MAX(0.0, MIN(1.0, self.refractionStrength));
+    BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    CGFloat topAlpha = (dark ? 0.34 : 0.56) * r;
+    CGFloat rimBright = (dark ? 0.72 : 0.96) * r;
+    CGFloat rimSec = (dark ? 0.52 : 0.74) * r;
+
+    self.topGlossLayer.colors = @[
+        (id)[UIColor colorWithWhite:1.0 alpha:topAlpha].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:topAlpha * 0.22].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
+    ];
+    self.bottomCausticLayer.colors = @[
+        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.06 * r].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.24 * r].CGColor
+    ];
+    self.outerRefractionGradient.colors = @[
+        (id)[UIColor colorWithWhite:1.0 alpha:rimBright].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.22 * r].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.05 * r].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:rimSec].CGColor
+    ];
+    self.outerRefractionMask.lineWidth = 0.8 + 0.9 * r;
+    self.innerRimLayer.strokeColor = [UIColor colorWithWhite:1.0 alpha:(dark ? 0.14 : 0.28) * r].CGColor;
+    self.appliedRefract = r;
+}
+
+- (void)applyBackdropMeshIfNeeded {
+    BOOL wantMesh = self.meshEnabled && !CGRectIsEmpty(self.bounds) && (self.refractionStrength > 0.01);
+
+    for (UIView *sub in self.blurView.subviews) {
+        if (sub == self.blurView.contentView) continue;
+        NSString *clsName = NSStringFromClass([sub class]);
+        // 降低 iOS 16 原生乳白遮罩透明度，保留晶透底图
+        if ([clsName containsString:@"VisualEffectSubview"]) {
+            if (sub.alpha > 0.06) sub.alpha = 0.04;
+        }
+        if ([clsName containsString:@"BackdropView"]) {
+            if (wantMesh) {
+                if (!self.appliedMeshState || fabs(self.appliedMeshStrength - self.refractionStrength) > 0.04) {
+                    id mesh = wcl_cachedRefractionMesh(self.refractionStrength);
+                    if (mesh) {
+                        @try {
+                            [sub.layer setValue:mesh forKey:@"meshTransform"];
+                            self.appliedMeshState = YES;
+                            self.appliedMeshStrength = self.refractionStrength;
+                        } @catch (NSException *e) {}
+                    }
+                }
+            } else if (self.appliedMeshState) {
+                @try {
+                    [sub.layer setValue:nil forKey:@"meshTransform"];
+                } @catch (NSException *e) {}
+                self.appliedMeshState = NO;
+                self.appliedMeshStrength = -1.0;
+            }
+        }
+    }
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self refreshOpticalLayers];
+    }
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (CGRectIsEmpty(self.bounds)) return;
+
+    if (fabs(self.refractionStrength - self.appliedRefract) > 0.005) {
+        [self refreshOpticalLayers];
+    }
+    [self applyBackdropMeshIfNeeded];
+
+    CGFloat halfH = self.bounds.size.height * 0.5;
+    CGFloat radius = self.capsuleMode ? MIN(halfH, self.maxCornerRadius) : self.maxCornerRadius;
+    radius = MAX(0.0, MIN(radius, MIN(halfH, self.bounds.size.width * 0.5)));
+
+    BOOL geoChanged = (!CGRectEqualToRect(self.bounds, self.appliedBounds) ||
+                       fabs(radius - self.appliedRadius) > 0.1 ||
+                       self.enableShadow != self.appliedShadow);
+    if (!geoChanged) return;
+
+    self.appliedBounds = self.bounds;
+    self.appliedRadius = radius;
+    self.appliedShadow = self.enableShadow;
+
+    self.blurView.frame = self.bounds;
+    self.blurView.layer.cornerRadius = radius;
+    self.tintOverlay.frame = self.blurView.bounds;
+    self.topGlossLayer.frame = self.blurView.bounds;
+    self.bottomCausticLayer.frame = self.blurView.bounds;
+    self.outerRefractionGradient.frame = self.blurView.bounds;
+    self.outerRefractionMask.frame = self.blurView.bounds;
+    self.innerRimLayer.frame = self.blurView.bounds;
+
+    CGFloat outerInset = self.outerRefractionMask.lineWidth * 0.5;
+    CGRect outerRect = CGRectInset(self.blurView.bounds, outerInset, outerInset);
+    if (!CGRectIsEmpty(outerRect)) {
+        self.outerRefractionMask.path = [UIBezierPath bezierPathWithRoundedRect:outerRect cornerRadius:radius].CGPath;
+    }
+
+    CGRect innerRect = CGRectInset(self.blurView.bounds, 2.0, 2.0);
+    if (!CGRectIsEmpty(innerRect)) {
+        CGFloat innerR = MAX(0.0, radius - 1.5);
+        self.innerRimLayer.path = [UIBezierPath bezierPathWithRoundedRect:innerRect cornerRadius:innerR].CGPath;
     }
 
     if (self.enableShadow && radius > 0.0) {
         self.layer.shadowColor = [UIColor blackColor].CGColor;
         self.layer.shadowOpacity = 0.14;
         self.layer.shadowOffset = CGSizeMake(0, 5);
-        self.layer.shadowRadius = 12;
+        self.layer.shadowRadius = 11;
         self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:radius].CGPath;
     } else {
         self.layer.shadowOpacity = 0.0;
@@ -377,32 +673,35 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 
 - (void)wcl_close { [self dismissViewControllerAnimated:YES completion:nil]; }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return @"底栏与输入框";
-    if (section == 1) return @"聊天气泡与光学折射";
+    if (section == 0) return @"微信主页底栏（磨砂 · 参考 WeChatStyle）";
+    if (section == 1) return @"聊天窗口底栏与输入框（液态 · 参考 2.0.1）";
+    if (section == 2) return @"聊天气泡（液态胶囊 · 参考 2.0.1）";
     return @"气泡颜色预设";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"「网格实时折射（实验性）」默认关闭以防 iOS 16 闪退；进微信稳定后可手动打开测试。";
-    if (section == 2) return @"调节后返回聊天页滑动即可刷新；长按微信底栏 1.2 秒也可呼出本页。";
-    return nil;
+    if (section == 0) return @"主页底栏仅隐藏原背景并采用简洁磨砂样式，不叠加高光和折射。";
+    if (section == 1) return @"关闭「整条输入栏大胶囊」时，底栏外围完全透明，输入框与按钮各自悬浮。";
+    if (section == 2) return @"「网格实时折射（实验性）」默认关闭以防部分 iOS 16 设备闪退；进微信稳定后可手动开启测试。";
+    return @"调节后返回聊天页面或轻滑即可刷新；长按主页底栏 1.2 秒也可打开本设置页。";
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 4;
-    if (section == 1) return 5;
+    if (section == 1) return 4;
+    if (section == 2) return 5;
     return 2;
 }
 
-- (UITableViewCell *)wcl_switchCell:(NSString *)title key:(NSString *)key def:(BOOL)def tag:(NSInteger)tag {
+- (UITableViewCell *)wcl_switchCell:(NSString *)title on:(BOOL)on tag:(NSInteger)tag {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.textLabel.text = title;
     UISwitch *sw = [[UISwitch alloc] init];
-    sw.on = wcl_bool(key, def);
+    sw.on = on;
     sw.tag = tag;
     [sw addTarget:self action:@selector(wcl_switchChanged:) forControlEvents:UIControlEventValueChanged];
     cell.accessoryView = sw;
@@ -410,10 +709,10 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 }
 
 - (UITableViewCell *)wcl_sliderCell:(NSString *)title min:(float)min max:(float)max val:(float)val tag:(NSInteger)tag {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.textLabel.text = title;
-    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 145, 30)];
+    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0, 0, 132, 30)];
     slider.minimumValue = min;
     slider.maximumValue = max;
     slider.value = val;
@@ -425,33 +724,39 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 0) {
-        if (indexPath.row == 0) return [self wcl_switchCell:@"底栏液态玻璃" key:kWCLTabEnabledKey def:YES tag:100];
-        if (indexPath.row == 1) return [self wcl_switchCell:@"透明化原微信底栏背景" key:kWCLHideOrigTabBgKey def:YES tag:101];
-        if (indexPath.row == 2) return [self wcl_switchCell:@"底栏悬浮胶囊样式" key:kWCLTabFloatingKey def:YES tag:102];
-        return [self wcl_switchCell:@"替换聊天输入框为椭圆玻璃" key:kWCLInputEnabledKey def:YES tag:103];
+        if (indexPath.row == 0) return [self wcl_switchCell:@"隐藏原微信底栏背景" on:gPrefs.tabHideBg tag:100];
+        if (indexPath.row == 1) return [self wcl_switchCell:@"底栏磨砂玻璃" on:gPrefs.tabFrostEnabled tag:101];
+        if (indexPath.row == 2) return [self wcl_switchCell:@"底栏悬浮胶囊样式" on:gPrefs.tabFloating tag:102];
+        return [self wcl_sliderCell:[NSString stringWithFormat:@"磨砂度 (%.2f)", (double)gPrefs.tabFrostAlpha]
+                                min:0.0 max:0.55 val:(float)gPrefs.tabFrostAlpha tag:200];
     }
     if (indexPath.section == 1) {
-        if (indexPath.row == 0) return [self wcl_switchCell:@"聊天气泡液态玻璃" key:kWCLBubbleEnabledKey def:YES tag:104];
-        if (indexPath.row == 1) return [self wcl_switchCell:@"网格实时折射（实验性）" key:kWCLMeshEnabledKey def:NO tag:105];
+        if (indexPath.row == 0) return [self wcl_switchCell:@"隐藏聊天底栏原背景" on:gPrefs.chatBarClearBg tag:103];
+        if (indexPath.row == 1) return [self wcl_switchCell:@"整条输入栏大胶囊" on:gPrefs.chatBarCapsule tag:104];
+        if (indexPath.row == 2) return [self wcl_switchCell:@"输入框液态胶囊" on:gPrefs.inputCapsule tag:105];
+        return [self wcl_switchCell:@"底栏按钮液态圆片" on:gPrefs.chatBtnsGlass tag:106];
+    }
+    if (indexPath.section == 2) {
+        if (indexPath.row == 0) return [self wcl_switchCell:@"聊天气泡液态胶囊" on:gPrefs.bubbleEnabled tag:107];
+        if (indexPath.row == 1) return [self wcl_switchCell:@"网格实时折射（实验性）" on:gPrefs.meshEnabled tag:108];
         if (indexPath.row == 2) {
-            CGFloat v = wcl_float(kWCLBubbleAlphaKey, 0.14);
-            return [self wcl_sliderCell:[NSString stringWithFormat:@"气泡透明度 (%.2f)", v] min:0.04 max:0.55 val:(float)v tag:200];
+            return [self wcl_sliderCell:[NSString stringWithFormat:@"透明度 (%.2f)", (double)gPrefs.bubbleAlpha]
+                                    min:0.02 max:0.55 val:(float)gPrefs.bubbleAlpha tag:201];
         }
         if (indexPath.row == 3) {
-            CGFloat v = wcl_float(kWCLBubbleRefractKey, 0.80);
-            return [self wcl_sliderCell:[NSString stringWithFormat:@"高光/折射率 (%.2f)", v] min:0.0 max:1.0 val:(float)v tag:201];
+            return [self wcl_sliderCell:[NSString stringWithFormat:@"折射率 (%.2f)", (double)gPrefs.refractionStrength]
+                                    min:0.0 max:1.0 val:(float)gPrefs.refractionStrength tag:202];
         }
-        CGFloat v = wcl_float(kWCLBubbleRadiusKey, 18.0);
-        return [self wcl_sliderCell:[NSString stringWithFormat:@"气泡圆角 (%.0f)", v] min:10.0 max:24.0 val:(float)v tag:202];
+        return [self wcl_sliderCell:[NSString stringWithFormat:@"胶囊圆角 (%.0f)", (double)gPrefs.bubbleMaxRadius]
+                                min:12.0 max:28.0 val:(float)gPrefs.bubbleMaxRadius tag:203];
     }
 
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    NSArray *items = (indexPath.row == 0)
-        ? @[@"微信绿", @"淡武刚", @"琥珀紫", @"玫瑰粉", @"极简白"]
-        : @[@"自适应", @"淡蓝", @"暖金", @"烟熏灰"];
+    NSArray *items = (indexPath.row == 0) ? @[@"绿", @"蓝", @"紫", @"粉", @"白"] : @[@"透白", @"淡蓝", @"暖金", @"烟灰"];
     UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:items];
-    seg.selectedSegmentIndex = wcl_int(indexPath.row == 0 ? kWCLBubbleOutColorKey : kWCLBubbleInColorKey, 0);
+    seg.frame = CGRectMake(0, 0, 224, 30);
+    seg.selectedSegmentIndex = (indexPath.row == 0) ? gPrefs.bubbleOutColorIdx : gPrefs.bubbleInColorIdx;
     seg.tag = (indexPath.row == 0) ? 300 : 301;
     [seg addTarget:self action:@selector(wcl_segChanged:) forControlEvents:UIControlEventValueChanged];
     cell.textLabel.text = (indexPath.row == 0) ? @"发出" : @"接收";
@@ -460,7 +765,11 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 }
 
 - (void)wcl_switchChanged:(UISwitch *)sw {
-    NSArray *keys = @[kWCLTabEnabledKey, kWCLHideOrigTabBgKey, kWCLTabFloatingKey, kWCLInputEnabledKey, kWCLBubbleEnabledKey, kWCLMeshEnabledKey];
+    NSArray *keys = @[
+        kWCLTabHideBgKey, kWCLTabFrostEnabledKey, kWCLTabFloatingKey,
+        kWCLChatBarClearBgKey, kWCLChatBarCapsuleKey, kWCLInputCapsuleKey, kWCLChatBtnsGlassKey,
+        kWCLBubbleEnabledKey, kWCLMeshEnabledKey
+    ];
     NSInteger idx = sw.tag - 100;
     if (idx >= 0 && idx < (NSInteger)keys.count) {
         [[NSUserDefaults standardUserDefaults] setBool:sw.isOn forKey:keys[idx]];
@@ -470,16 +779,24 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 
 - (void)wcl_sliderChanged:(UISlider *)slider {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    UITableViewCell *cell = (UITableViewCell *)slider.superview;
+    UIView *v = slider.superview;
+    while (v && ![v isKindOfClass:[UITableViewCell class]]) {
+        v = v.superview;
+    }
+    UITableViewCell *cell = (UITableViewCell *)v;
+
     if (slider.tag == 200) {
-        [ud setDouble:slider.value forKey:kWCLBubbleAlphaKey];
-        if ([cell isKindOfClass:[UITableViewCell class]]) cell.textLabel.text = [NSString stringWithFormat:@"气泡透明度 (%.2f)", slider.value];
+        [ud setDouble:slider.value forKey:kWCLTabFrostAlphaKey];
+        if (cell) cell.textLabel.text = [NSString stringWithFormat:@"磨砂度 (%.2f)", (double)slider.value];
     } else if (slider.tag == 201) {
-        [ud setDouble:slider.value forKey:kWCLBubbleRefractKey];
-        if ([cell isKindOfClass:[UITableViewCell class]]) cell.textLabel.text = [NSString stringWithFormat:@"高光/折射率 (%.2f)", slider.value];
+        [ud setDouble:slider.value forKey:kWCLBubbleAlphaKey];
+        if (cell) cell.textLabel.text = [NSString stringWithFormat:@"透明度 (%.2f)", (double)slider.value];
     } else if (slider.tag == 202) {
+        [ud setDouble:slider.value forKey:kWCLBubbleRefractKey];
+        if (cell) cell.textLabel.text = [NSString stringWithFormat:@"折射率 (%.2f)", (double)slider.value];
+    } else if (slider.tag == 203) {
         [ud setDouble:slider.value forKey:kWCLBubbleRadiusKey];
-        if ([cell isKindOfClass:[UITableViewCell class]]) cell.textLabel.text = [NSString stringWithFormat:@"气泡圆角 (%.0f)", slider.value];
+        if (cell) cell.textLabel.text = [NSString stringWithFormat:@"胶囊圆角 (%.0f)", (double)slider.value];
     }
     wcl_notifyChanged();
 }
@@ -492,121 +809,176 @@ static id wcl_createRefractionMesh(CGFloat strength) {
 
 @end
 
-#pragma mark - 1. 底栏透明化与悬浮胶囊 (UITabBar / MMTabBar)
+#pragma mark - 1. 微信主页底栏 (仅隐藏背景 + 磨砂样式，无液态效果)
 
 static void (*orig_tabLayoutSubviews)(id, SEL) = NULL;
 static void (*orig_mmTabLayoutSubviews)(id, SEL) = NULL;
 
-@interface WCLTabActionHelper : NSObject
+@interface WCLActionHelper : NSObject
 + (instancetype)shared;
-- (void)handleLongPress:(UILongPressGestureRecognizer *)g;
+- (void)handleTabLongPress:(UILongPressGestureRecognizer *)g;
 @end
 
-@implementation WCLTabActionHelper
+@implementation WCLActionHelper
 + (instancetype)shared {
-    static WCLTabActionHelper *inst = nil;
+    static WCLActionHelper *inst = nil;
     static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ inst = [WCLTabActionHelper new]; });
+    dispatch_once(&onceToken, ^{ inst = [WCLActionHelper new]; });
     return inst;
 }
-- (void)handleLongPress:(UILongPressGestureRecognizer *)g {
+- (void)handleTabLongPress:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
     UIViewController *topVC = wcl_topViewController();
-    if (!topVC || ([topVC isKindOfClass:[UINavigationController class]] && [((UINavigationController *)topVC).topViewController isKindOfClass:[WCLGlassSettingsViewController class]])) return;
+    if (!topVC || ([topVC isKindOfClass:[UINavigationController class]] && [((UINavigationController *)topVC).topViewController isKindOfClass:[WCLGlassSettingsViewController class]])) {
+        return;
+    }
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[WCLGlassSettingsViewController new]];
     [topVC presentViewController:nav animated:YES completion:nil];
 }
 @end
 
-static void wcl_setupTabTools(UIView *tabView) {
-    static const void *kInitKey = &kInitKey;
-    if (objc_getAssociatedObject(tabView, kInitKey)) return;
-    objc_setAssociatedObject(tabView, kInitKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+static BOOL wcl_viewIsOrContainsTabItem(UIView *v) {
+    if ([v isKindOfClass:[UIControl class]]) return YES;
+    NSString *cls = NSStringFromClass([v class]);
+    if ([cls containsString:@"Button"] || [cls containsString:@"Item"] ||
+        [cls containsString:@"Badge"] || [cls containsString:@"RedDot"]) {
+        return YES;
+    }
+    for (UIView *child in v.subviews) {
+        if ([child isKindOfClass:[UIControl class]]) return YES;
+        NSString *cCls = NSStringFromClass([child class]);
+        if ([cCls containsString:@"Button"] || [cCls containsString:@"Item"] ||
+            [cCls containsString:@"Badge"] || [cCls containsString:@"RedDot"]) {
+            return YES;
+        }
+    }
+    return NO;
+}
 
-    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:[WCLTabActionHelper shared] action:@selector(handleLongPress:)];
+static void wcl_setupTabTools(UIView *tabView) {
+    if (objc_getAssociatedObject(tabView, &kWCLTabInitKey)) return;
+    objc_setAssociatedObject(tabView, &kWCLTabInitKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:[WCLActionHelper shared] action:@selector(handleTabLongPress:)];
     lp.minimumPressDuration = 1.2;
     [tabView addGestureRecognizer:lp];
 
-    __weak typeof(tabView) weakTab = tabView;
+    __weak UIView *weakTab = tabView;
     [[NSNotificationCenter defaultCenter] addObserverForName:kWCLSettingsChangedNote object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification * _Nonnull note) {
         [weakTab setNeedsLayout];
         [weakTab layoutIfNeeded];
     }];
 }
 
-static void wcl_applyTabGlass(UIView *tabView) {
+static void wcl_applyTabFrostedBar(UIView *tabView) {
     if (!tabView || CGRectIsEmpty(tabView.bounds)) return;
     wcl_setupTabTools(tabView);
 
-    WCLiquidGlassView *glass = (WCLiquidGlassView *)[tabView viewWithTag:kWCLTabGlassTag];
-    BOOL enabled = wcl_bool(kWCLTabEnabledKey, YES);
-    BOOL hideOrig = wcl_bool(kWCLHideOrigTabBgKey, YES);
-    BOOL floating = wcl_bool(kWCLTabFloatingKey, YES);
-    BOOL shouldHideBg = enabled && hideOrig;
+    BOOL hideBg = gPrefs.tabHideBg;
+    BOOL frostOn = gPrefs.tabFrostEnabled;
+    BOOL floating = gPrefs.tabFloating;
 
-    if (shouldHideBg) {
-        if (![tabView.backgroundColor isEqual:[UIColor clearColor]]) {
-            tabView.backgroundColor = [UIColor clearColor];
+    // 1. 隐藏或恢复原微信底栏背景
+    if ([tabView isKindOfClass:[UITabBar class]]) {
+        UITabBar *tb = (UITabBar *)tabView;
+        if (!objc_getAssociatedObject(tb, &kWCLTabOrigOpaqueKey)) {
+            objc_setAssociatedObject(tb, &kWCLTabOrigOpaqueKey, @(tb.opaque), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(tb, &kWCLTabOrigTransKey, @(tb.translucent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (tb.backgroundImage) objc_setAssociatedObject(tb, &kWCLTabOrigBgImgKey, tb.backgroundImage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (tb.shadowImage) objc_setAssociatedObject(tb, &kWCLTabOrigShImgKey, tb.shadowImage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (@available(iOS 15.0, *)) {
+                if (tb.standardAppearance) objc_setAssociatedObject(tb, &kWCLTabOrigAppKey, tb.standardAppearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
         }
-        if ([tabView isKindOfClass:[UITabBar class]]) {
-            UITabBar *tb = (UITabBar *)tabView;
-            static const void *kAppKey = &kAppKey;
-            if (!objc_getAssociatedObject(tb, kAppKey)) {
-                objc_setAssociatedObject(tb, kAppKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                tb.opaque = NO;
-                tb.translucent = YES;
-                tb.clipsToBounds = NO;
-                tb.backgroundImage = wcl_clearImage();
-                tb.shadowImage = wcl_clearImage();
-                if (@available(iOS 15.0, *)) {
-                    UITabBarAppearance *app = [[UITabBarAppearance alloc] init];
-                    [app configureWithTransparentBackground];
-                    app.backgroundColor = [UIColor clearColor];
-                    app.shadowColor = [UIColor clearColor];
-                    tb.standardAppearance = app;
-                    tb.scrollEdgeAppearance = app;
+
+        if (hideBg) {
+            if (![tb.backgroundColor isEqual:[UIColor clearColor]]) tb.backgroundColor = [UIColor clearColor];
+            tb.opaque = NO;
+            tb.translucent = YES;
+            tb.clipsToBounds = NO;
+            if (tb.backgroundImage != wcl_clearImage()) tb.backgroundImage = wcl_clearImage();
+            if (tb.shadowImage != wcl_clearImage()) tb.shadowImage = wcl_clearImage();
+            if (@available(iOS 15.0, *)) {
+                UITabBarAppearance *app = [[UITabBarAppearance alloc] init];
+                [app configureWithTransparentBackground];
+                app.backgroundColor = [UIColor clearColor];
+                app.shadowColor = [UIColor clearColor];
+                tb.standardAppearance = app;
+                tb.scrollEdgeAppearance = app;
+            }
+        } else {
+            if (tb.backgroundImage == wcl_clearImage()) {
+                tb.backgroundImage = objc_getAssociatedObject(tb, &kWCLTabOrigBgImgKey);
+            }
+            if (tb.shadowImage == wcl_clearImage()) {
+                tb.shadowImage = objc_getAssociatedObject(tb, &kWCLTabOrigShImgKey);
+            }
+            if (@available(iOS 15.0, *)) {
+                UITabBarAppearance *origApp = objc_getAssociatedObject(tb, &kWCLTabOrigAppKey);
+                if (origApp && tb.standardAppearance != origApp) {
+                    tb.standardAppearance = origApp;
+                    tb.scrollEdgeAppearance = origApp;
                 }
             }
         }
-        if (tabView.superview) {
-            NSString *supCls = NSStringFromClass([tabView.superview class]);
-            if ([supCls containsString:@"TabBar"]) {
-                tabView.superview.backgroundColor = [UIColor clearColor];
-            }
+    } else if (hideBg) {
+        if (![tabView.backgroundColor isEqual:[UIColor clearColor]]) tabView.backgroundColor = [UIColor clearColor];
+    }
+
+    if (hideBg && tabView.superview && [NSStringFromClass([tabView.superview class]) containsString:@"TabBar"]) {
+        if (![tabView.superview.backgroundColor isEqual:[UIColor clearColor]]) {
+            tabView.superview.backgroundColor = [UIColor clearColor];
         }
     }
 
+    CGRect itemUnion = CGRectNull;
     for (UIView *sub in tabView.subviews) {
-        if (sub.tag == kWCLTabGlassTag) continue;
+        if (sub.tag == kWCLTabFrostTag) continue;
+        if (wcl_viewIsOrContainsTabItem(sub)) {
+            if (!sub.hidden && !CGRectIsEmpty(sub.frame)) {
+                itemUnion = CGRectIsNull(itemUnion) ? sub.frame : CGRectUnion(itemUnion, sub.frame);
+            }
+            continue;
+        }
         NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"Button"] || [cls containsString:@"Item"] || [cls containsString:@"Badge"]) continue;
-        if ([cls containsString:@"BarBackground"] || [cls containsString:@"Backdrop"] ||
-            [cls containsString:@"VisualEffect"] || [cls containsString:@"LiquidGlassBG"] ||
-            [sub isKindOfClass:[UIImageView class]] ||
-            CGRectGetWidth(sub.frame) >= CGRectGetWidth(tabView.bounds) - 4.0) {
-            if (sub.hidden != shouldHideBg) sub.hidden = shouldHideBg;
-            if (shouldHideBg && sub.alpha != 0.0) sub.alpha = 0.0;
+        BOOL isSysBg = ([cls containsString:@"BarBackground"] ||
+                        [cls containsString:@"Backdrop"] ||
+                        [cls containsString:@"VisualEffect"] ||
+                        [cls containsString:@"LiquidGlassBG"] ||
+                        [sub isKindOfClass:[UIImageView class]] ||
+                        CGRectGetWidth(sub.frame) >= CGRectGetWidth(tabView.bounds) - 4.0);
+        if (isSysBg) {
+            wcl_setViewHiddenByUs(sub, hideBg);
         }
     }
 
-    if (!enabled) {
-        if (glass && !glass.hidden) glass.hidden = YES;
+    // 2. 放置简洁磨砂胶囊视图（无液态折射/高光）
+    WCDFrostedBarView *frost = (WCDFrostedBarView *)[tabView viewWithTag:kWCLTabFrostTag];
+    if (!frostOn) {
+        if (frost && !frost.hidden) frost.hidden = YES;
         return;
     }
 
-    if (!glass) {
-        glass = [[WCLiquidGlassView alloc] initWithFrame:tabView.bounds];
-        glass.tag = kWCLTabGlassTag;
-        [tabView insertSubview:glass atIndex:0];
+    if (!frost) {
+        frost = [[WCDFrostedBarView alloc] initWithFrame:tabView.bounds];
+        frost.tag = kWCLTabFrostTag;
+        [tabView insertSubview:frost atIndex:0];
     }
-    if (glass.hidden) glass.hidden = NO;
-    glass.refractionStrength = wcl_float(kWCLBubbleRefractKey, 0.80);
+    if (frost.hidden) frost.hidden = NO;
+    frost.frostAlpha = gPrefs.tabFrostAlpha;
 
     CGRect targetFrame;
     CGFloat radius;
     if (floating) {
-        CGFloat barH = 52.0;
-        CGFloat y = (tabView.safeAreaInsets.bottom > 0) ? 2.0 : (tabView.bounds.size.height - barH) * 0.5;
+        CGFloat barH = 54.0;
+        CGFloat y = -1.0;
+        if (!CGRectIsNull(itemUnion) && CGRectGetHeight(itemUnion) >= 34.0 && CGRectGetHeight(itemUnion) <= 68.0) {
+            barH = MAX(50.0, MIN(60.0, CGRectGetHeight(itemUnion) + 6.0));
+            y = CGRectGetMidY(itemUnion) - barH * 0.5;
+        } else {
+            CGFloat contentH = MAX(49.0, tabView.bounds.size.height - tabView.safeAreaInsets.bottom);
+            y = (contentH - barH) * 0.5;
+        }
         targetFrame = CGRectMake(14.0, y, MAX(0.0, tabView.bounds.size.width - 28.0), barH);
         radius = barH * 0.5;
     } else {
@@ -614,119 +986,278 @@ static void wcl_applyTabGlass(UIView *tabView) {
         radius = 0.0;
     }
 
-    if (!CGRectEqualToRect(glass.frame, targetFrame) || glass.glassCornerRadius != radius) {
-        glass.frame = targetFrame;
-        glass.glassCornerRadius = radius;
-        glass.enableShadow = floating;
-        [glass setNeedsLayout];
-    } else {
-        [glass wcl_applyBackdropMesh];
+    if (!CGRectEqualToRect(frost.frame, targetFrame) ||
+        fabs(frost.glassCornerRadius - radius) > 0.1 ||
+        frost.enableShadow != floating) {
+        frost.frame = targetFrame;
+        frost.glassCornerRadius = radius;
+        frost.enableShadow = floating;
+        [frost setNeedsLayout];
+    } else if (fabs(frost.frostAlpha - frost.appliedFrostAlpha) > 0.005) {
+        [frost updateFrostAppearance];
     }
-    if (tabView.subviews.firstObject != glass) [tabView sendSubviewToBack:glass];
+
+    if (tabView.subviews.firstObject != frost) [tabView sendSubviewToBack:frost];
 }
 
 static void wcl_tabLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_tabLayoutSubviews) orig_tabLayoutSubviews(self, _cmd);
-    static const void *kBusyKey = &kBusyKey;
-    if ([objc_getAssociatedObject(self, kBusyKey) boolValue]) return;
-    objc_setAssociatedObject(self, kBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    wcl_applyTabGlass(self);
-    objc_setAssociatedObject(self, kBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
+    objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    wcl_applyTabFrostedBar(self);
+    objc_setAssociatedObject(self, &kWCLTabBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static void wcl_mmTabLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_mmTabLayoutSubviews) orig_mmTabLayoutSubviews(self, _cmd);
-    static const void *kMMBusyKey = &kMMBusyKey;
-    if ([objc_getAssociatedObject(self, kMMBusyKey) boolValue]) return;
-    objc_setAssociatedObject(self, kMMBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    wcl_applyTabGlass(self);
-    objc_setAssociatedObject(self, kMMBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
+    objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    wcl_applyTabFrostedBar(self);
+    objc_setAssociatedObject(self, &kWCLTabBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-#pragma mark - 2. 聊天输入框替换 (InputToolViewBar / MMInputToolView / MMGrowTextView)
+#pragma mark - 2. 聊天窗口底栏与输入框 (液态胶囊样式 · 参考 2.0.1)
 
 static void (*orig_inputBarLayout)(id, SEL) = NULL;
 static void (*orig_inputToolLayout)(id, SEL) = NULL;
 static void (*orig_growLayout)(id, SEL) = NULL;
 
-static void wcl_clearInputBarBackground(UIView *barView) {
-    if (!barView || CGRectIsEmpty(barView.bounds) || !wcl_bool(kWCLInputEnabledKey, YES)) return;
-    if (![barView.backgroundColor isEqual:[UIColor clearColor]]) {
-        barView.backgroundColor = [UIColor clearColor];
+static void wcl_setupInputObserver(UIView *v) {
+    if (objc_getAssociatedObject(v, &kWCLInputInitKey)) return;
+    objc_setAssociatedObject(v, &kWCLInputInitKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weakV = v;
+    [[NSNotificationCenter defaultCenter] addObserverForName:kWCLSettingsChangedNote object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification * _Nonnull note) {
+        [weakV setNeedsLayout];
+    }];
+}
+
+static void wcl_applyLiquidProps(WCLLiquidCapsuleView *glass, BOOL isOutgoing, NSInteger colorIdx, CGFloat alpha) {
+    glass.refractionStrength = gPrefs.refractionStrength;
+    glass.meshEnabled = gPrefs.meshEnabled;
+    if (glass.appliedColorIdx != colorIdx ||
+        glass.appliedOutgoing != isOutgoing ||
+        fabs(glass.appliedTintAlpha - alpha) > 0.004) {
+        glass.appliedColorIdx = colorIdx;
+        glass.appliedOutgoing = isOutgoing;
+        glass.appliedTintAlpha = alpha;
+        glass.glassTintColor = wcl_presetColor(colorIdx, isOutgoing, alpha);
     }
-    for (UIView *sub in barView.subviews) {
-        if (sub.tag == kWCLInputGlassTag) continue;
-        NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"Button"] || [cls containsString:@"GrowText"] || [cls containsString:@"TextView"]) continue;
-        if ([cls containsString:@"VisualEffect"] || [cls containsString:@"Background"] || [cls containsString:@"Blur"] ||
-            ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= CGRectGetWidth(barView.bounds) - 10.0) ||
-            (CGRectGetWidth(sub.frame) >= CGRectGetWidth(barView.bounds) - 4.0 && CGRectGetHeight(sub.frame) <= 1.5)) {
-            if (!sub.hidden) sub.hidden = YES;
-            if (sub.alpha != 0.0) sub.alpha = 0.0;
+}
+
+static void wcl_decorateCompactButton(UIView *btnView, BOOL enabled) {
+    WCLLiquidCapsuleView *glass = (WCLLiquidCapsuleView *)[btnView viewWithTag:kWCLChatBtnTag];
+    CGRect b = btnView.bounds;
+    BOOL isCircle = (b.size.width >= 24.0 && b.size.width <= 56.0 && b.size.height >= 24.0 && b.size.height <= 56.0);
+    BOOL isVoicePill = (b.size.width >= 120.0 && b.size.height >= 28.0 && b.size.height <= 56.0);
+
+    if (!enabled || btnView.hidden || btnView.alpha <= 0.05 || (!isCircle && !isVoicePill)) {
+        if (glass && !glass.hidden) glass.hidden = YES;
+        return;
+    }
+
+    if (isVoicePill) {
+        btnView.backgroundColor = [UIColor clearColor];
+        for (UIView *sub in btnView.subviews) {
+            if (sub.tag == kWCLChatBtnTag) continue;
+            if ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= b.size.width * 0.7) {
+                wcl_setViewHiddenByUs(sub, YES);
+            }
         }
     }
+
+    btnView.clipsToBounds = NO;
+    if (!glass) {
+        glass = [[WCLLiquidCapsuleView alloc] initWithFrame:b];
+        glass.tag = kWCLChatBtnTag;
+        glass.capsuleMode = YES;
+        glass.maxCornerRadius = 28.0;
+        glass.enableShadow = YES;
+        [btnView insertSubview:glass atIndex:0];
+    }
+    if (glass.hidden) glass.hidden = NO;
+
+    wcl_applyLiquidProps(glass, NO, 0, MIN(gPrefs.bubbleAlpha, 0.14));
+    CGRect target = isCircle ? CGRectInset(b, 1.0, 1.0) : CGRectInset(b, -2.0, -1.0);
+    if (!CGRectEqualToRect(glass.frame, target)) {
+        glass.frame = target;
+        [glass setNeedsLayout];
+    } else {
+        [glass applyBackdropMeshIfNeeded];
+    }
+    if (btnView.subviews.firstObject != glass) [btnView sendSubviewToBack:glass];
+}
+
+static void wcl_processChatInputBar(UIView *barView) {
+    if (!barView || CGRectIsEmpty(barView.bounds)) return;
+    wcl_setupInputObserver(barView);
+
+    BOOL clearBg = gPrefs.chatBarClearBg;
+    BOOL wholeCapsule = gPrefs.chatBarCapsule;
+    BOOL btnsGlass = gPrefs.chatBtnsGlass;
+
+    // 仅处理输入栏顶部操作区，不触碰下方展开的表情/更多面板
+    if (clearBg) {
+        if (CGRectGetHeight(barView.bounds) <= 130.0) {
+            if (![barView.backgroundColor isEqual:[UIColor clearColor]]) {
+                barView.backgroundColor = [UIColor clearColor];
+            }
+        }
+    }
+
+    CGRect stripUnion = CGRectNull;
+    for (UIView *sub in barView.subviews) {
+        if (sub.tag == kWCLChatBarTag || sub.tag == kWCLInputGlassTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+
+        BOOL isInputCtrl = ([cls containsString:@"GrowText"] || [cls containsString:@"TextView"] || [sub isKindOfClass:[UITextView class]]);
+        BOOL isButton = [sub isKindOfClass:[UIButton class]];
+        BOOL inTopStrip = (!CGRectIsEmpty(sub.frame) && CGRectGetMinY(sub.frame) < 110.0 && CGRectGetHeight(sub.frame) <= 120.0);
+
+        if (isInputCtrl || (isButton && inTopStrip)) {
+            if (!sub.hidden && sub.alpha > 0.05) {
+                stripUnion = CGRectIsNull(stripUnion) ? sub.frame : CGRectUnion(stripUnion, sub.frame);
+            }
+            if (isButton && inTopStrip) {
+                wcl_decorateCompactButton(sub, btnsGlass);
+            }
+            continue;
+        }
+
+        // 检查第一层非输入容器里的按钮
+        if (inTopStrip && !isInputCtrl) {
+            for (UIView *child in sub.subviews) {
+                if ([child isKindOfClass:[UIButton class]]) {
+                    wcl_decorateCompactButton(child, btnsGlass);
+                }
+            }
+        }
+
+        BOOL isSysBarBg = (inTopStrip &&
+                           ([cls containsString:@"VisualEffect"] ||
+                            [cls containsString:@"Background"] ||
+                            [cls containsString:@"Blur"] ||
+                            ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= CGRectGetWidth(barView.bounds) - 12.0) ||
+                            (CGRectGetWidth(sub.frame) >= CGRectGetWidth(barView.bounds) - 4.0 && CGRectGetHeight(sub.frame) <= 1.5)));
+        if (isSysBarBg) {
+            wcl_setViewHiddenByUs(sub, clearBg);
+        }
+    }
+
+    // 可选：整条输入栏悬浮液态大胶囊
+    WCLLiquidCapsuleView *barGlass = (WCLLiquidCapsuleView *)[barView viewWithTag:kWCLChatBarTag];
+    if (!wholeCapsule || CGRectIsNull(stripUnion)) {
+        if (barGlass && !barGlass.hidden) barGlass.hidden = YES;
+        return;
+    }
+
+    if (!barGlass) {
+        barGlass = [[WCLLiquidCapsuleView alloc] initWithFrame:stripUnion];
+        barGlass.tag = kWCLChatBarTag;
+        barGlass.capsuleMode = YES;
+        barGlass.maxCornerRadius = 26.0;
+        barGlass.enableShadow = YES;
+        [barView insertSubview:barGlass atIndex:0];
+    }
+    if (barGlass.hidden) barGlass.hidden = NO;
+
+    wcl_applyLiquidProps(barGlass, NO, 0, MIN(gPrefs.bubbleAlpha, 0.14));
+    CGRect target = CGRectInset(stripUnion, -6.0, -5.0);
+    target.origin.x = MAX(8.0, target.origin.x);
+    target.size.width = MIN(barView.bounds.size.width - 16.0, target.size.width);
+
+    if (!CGRectEqualToRect(barGlass.frame, target)) {
+        barGlass.frame = target;
+        [barGlass setNeedsLayout];
+    } else {
+        [barGlass applyBackdropMeshIfNeeded];
+    }
+    if (barView.subviews.firstObject != barGlass) [barView sendSubviewToBack:barGlass];
 }
 
 static void wcl_inputBarLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_inputBarLayout) orig_inputBarLayout(self, _cmd);
-    wcl_clearInputBarBackground(self);
+    wcl_processChatInputBar(self);
 }
 
 static void wcl_inputToolLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_inputToolLayout) orig_inputToolLayout(self, _cmd);
-    wcl_clearInputBarBackground(self);
+    wcl_processChatInputBar(self);
 }
 
 static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_growLayout) orig_growLayout(self, _cmd);
+    if (CGRectIsEmpty(self.bounds)) return;
+    wcl_setupInputObserver(self);
 
-    UIView *parent = self.superview;
-    if (!parent || CGRectIsEmpty(self.frame)) return;
+    WCLLiquidCapsuleView *glass = (WCLLiquidCapsuleView *)[self viewWithTag:kWCLInputGlassTag];
+    BOOL enabled = gPrefs.inputCapsule;
 
-    WCLiquidGlassView *glass = (WCLiquidGlassView *)[parent viewWithTag:kWCLInputGlassTag];
-    BOOL enabled = wcl_bool(kWCLInputEnabledKey, YES);
+    // 隐藏或恢复原微信输入框的大面积底图
+    for (UIView *sub in self.subviews) {
+        if (sub.tag == kWCLInputGlassTag) continue;
+        if ([sub isKindOfClass:[UIImageView class]] &&
+            CGRectGetWidth(sub.frame) >= CGRectGetWidth(self.bounds) * 0.7 &&
+            CGRectGetHeight(sub.frame) >= CGRectGetHeight(self.bounds) * 0.7) {
+            wcl_setViewHiddenByUs(sub, enabled);
+        } else if (enabled && ([sub isKindOfClass:[UITextView class]] || [sub isKindOfClass:[UITextField class]])) {
+            if (![sub.backgroundColor isEqual:[UIColor clearColor]]) {
+                sub.backgroundColor = [UIColor clearColor];
+            }
+        }
+    }
 
-    if (!enabled || self.hidden || CGRectGetHeight(self.frame) < 20.0) {
+    if (!enabled || self.hidden || CGRectGetHeight(self.bounds) < 20.0) {
         if (glass && !glass.hidden) glass.hidden = YES;
         return;
     }
 
     if (![self.backgroundColor isEqual:[UIColor clearColor]]) self.backgroundColor = [UIColor clearColor];
-    self.layer.borderWidth = 0.0;
-    for (UIView *sub in self.subviews) {
-        if ([sub isKindOfClass:[UIImageView class]]) {
-            if (!sub.hidden) sub.hidden = YES;
-            if (sub.alpha != 0.0) sub.alpha = 0.0;
-        } else if ([sub isKindOfClass:[UITextView class]] || [sub isKindOfClass:[UITextField class]]) {
-            if (![sub.backgroundColor isEqual:[UIColor clearColor]]) sub.backgroundColor = [UIColor clearColor];
-        }
+    if (self.layer.borderWidth > 0.0) self.layer.borderWidth = 0.0;
+    self.clipsToBounds = NO;
+
+    // 如果父视图只是紧包输入框的小容器，也清掉底色避免遮住液态通透感
+    UIView *parent = self.superview;
+    if (parent && CGRectGetHeight(parent.bounds) <= 120.0 && CGRectGetWidth(parent.bounds) <= CGRectGetWidth(self.bounds) + 32.0) {
+        if (![parent.backgroundColor isEqual:[UIColor clearColor]]) parent.backgroundColor = [UIColor clearColor];
+        if (parent.layer.borderWidth > 0.0) parent.layer.borderWidth = 0.0;
     }
 
     if (!glass) {
-        glass = [[WCLiquidGlassView alloc] initWithFrame:self.frame];
+        glass = [[WCLLiquidCapsuleView alloc] initWithFrame:self.bounds];
         glass.tag = kWCLInputGlassTag;
+        glass.capsuleMode = YES;
+        glass.maxCornerRadius = 22.0;
         glass.enableShadow = YES;
-        [parent insertSubview:glass belowSubview:self];
+        [self insertSubview:glass atIndex:0];
     }
     if (glass.hidden) glass.hidden = NO;
-    glass.refractionStrength = wcl_float(kWCLBubbleRefractKey, 0.80);
 
-    CGRect targetFrame = CGRectInset(self.frame, -6.0, -2.0);
-    CGFloat radius = MIN(CGRectGetHeight(targetFrame) * 0.5, 20.0);
-    if (!CGRectEqualToRect(glass.frame, targetFrame) || glass.glassCornerRadius != radius) {
-        glass.frame = targetFrame;
-        glass.glassCornerRadius = radius;
+    wcl_applyLiquidProps(glass, NO, 0, MIN(gPrefs.bubbleAlpha, 0.14));
+    CGRect target = CGRectInset(self.bounds, -4.0, -2.0);
+    if (!CGRectEqualToRect(glass.frame, target)) {
+        glass.frame = target;
         [glass setNeedsLayout];
     } else {
-        [glass wcl_applyBackdropMesh];
+        [glass applyBackdropMeshIfNeeded];
     }
+    if (self.subviews.firstObject != glass) [self sendSubviewToBack:glass];
 }
 
-#pragma mark - 3. 聊天气泡高通透玻璃 (CommonMessageCellView & TextMessageCellView)
+#pragma mark - 3. 聊天气泡液态胶囊 (CommonMessageCellView / TextMessageCellView)
 
 static void (*orig_msgLayoutSubviews)(id, SEL) = NULL;
 static void (*orig_msgLayoutContent)(id, SEL) = NULL;
 static void (*orig_textLayoutContent)(id, SEL) = NULL;
+static void (*orig_msgUpdateStatus)(id, SEL) = NULL;
+
+static BOOL wcl_shouldSkipBubbleCell(UIView *cellView) {
+    NSString *cls = NSStringFromClass([cellView class]);
+    NSArray *skipTokens = @[@"Image", @"Video", @"Sight", @"Emoticon", @"Pay", @"RedEnv", @"System", @"Card", @"Location", @"Web", @"Finder", @"Music", @"File"];
+    for (NSString *token in skipTokens) {
+        if ([cls containsString:token]) return YES;
+    }
+    return NO;
+}
 
 static UIImageView *wcl_findBubbleImageView(UIView *cellView) {
     Ivar ivar = class_getInstanceVariable([cellView class], "m_bgImageView");
@@ -742,59 +1273,108 @@ static UIImageView *wcl_findBubbleImageView(UIView *cellView) {
         if ([obj isKindOfClass:[UIImageView class]]) return (UIImageView *)obj;
     } @catch (NSException *e) {}
 
+    // 兜底仅匹配可拉伸的气泡底图（capInsets 非零），避免误伤头像或照片
     for (UIView *sub in cellView.subviews) {
-        if ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= 34.0 && CGRectGetHeight(sub.frame) >= 30.0) {
-            return (UIImageView *)sub;
+        if ([sub isKindOfClass:[UIImageView class]]) {
+            UIImageView *iv = (UIImageView *)sub;
+            if (iv.image && !UIEdgeInsetsEqualToEdgeInsets(iv.image.capInsets, UIEdgeInsetsZero) &&
+                CGRectGetWidth(iv.frame) >= 34.0 && CGRectGetHeight(iv.frame) >= 28.0) {
+                return iv;
+            }
         }
     }
     return nil;
 }
 
+static BOOL wcl_isOutgoingCell(UIView *cellView, UIImageView *bgImg, UIView *container) {
+    @try {
+        SEL vmSel = NSSelectorFromString(@"viewModel");
+        if ([cellView respondsToSelector:vmSel]) {
+            id vm = ((id (*)(id, SEL))objc_msgSend)(cellView, vmSel);
+            if (vm) {
+                SEL senderSel = NSSelectorFromString(@"isSender");
+                Method m = class_getInstanceMethod([vm class], senderSel);
+                if (m && method_getNumberOfArguments(m) == 2) {
+                    char *ret = method_copyReturnType(m);
+                    BOOL isBool = (ret && (ret[0] == 'B' || ret[0] == 'c'));
+                    if (ret) free(ret);
+                    if (isBool) {
+                        return ((BOOL (*)(id, SEL))objc_msgSend)(vm, senderSel);
+                    }
+                }
+            }
+        }
+    } @catch (NSException *e) {}
+
+    CGFloat leftGap = CGRectGetMinX(bgImg.frame);
+    CGFloat rightGap = CGRectGetWidth(container.bounds) - CGRectGetMaxX(bgImg.frame);
+    return (rightGap < leftGap);
+}
+
 static void wcl_updateBubbleGlass(UIView *cellView) {
-    if (!cellView || CGRectIsEmpty(cellView.bounds)) return;
+    if (!cellView || CGRectIsEmpty(cellView.bounds) || wcl_shouldSkipBubbleCell(cellView)) return;
     UIImageView *bgImg = wcl_findBubbleImageView(cellView);
     if (!bgImg || !bgImg.superview || CGRectIsEmpty(bgImg.frame)) return;
 
     UIView *container = bgImg.superview;
-    WCLiquidGlassView *glass = (WCLiquidGlassView *)[container viewWithTag:kWCLBubbleGlassTag];
-    BOOL enabled = wcl_bool(kWCLBubbleEnabledKey, YES);
+    WCLLiquidCapsuleView *glass = (WCLLiquidCapsuleView *)[container viewWithTag:kWCLBubbleGlassTag];
+    BOOL enabled = gPrefs.bubbleEnabled;
 
-    if (!enabled || bgImg.hidden || CGRectGetWidth(bgImg.frame) < 24.0 || CGRectGetHeight(bgImg.frame) < 24.0) {
+    if (!enabled || bgImg.hidden || CGRectGetWidth(bgImg.frame) < 28.0 || CGRectGetHeight(bgImg.frame) < 24.0) {
         if (glass && !glass.hidden) glass.hidden = YES;
-        if (!enabled && bgImg.alpha != 1.0) bgImg.alpha = 1.0;
+        if (!enabled) {
+            if (bgImg.alpha != 1.0) bgImg.alpha = 1.0;
+            UIImage *origImg = objc_getAssociatedObject(bgImg, &kWCLOrigImgKey);
+            if (origImg && bgImg.image == wcl_clearImage()) {
+                bgImg.image = origImg;
+            }
+        }
         return;
     }
 
+    // 隐藏原气泡底图，同时保留可能挂载在内部的文字或点击区域
     if (bgImg.subviews.count == 0) {
         if (bgImg.alpha != 0.0) bgImg.alpha = 0.0;
     } else {
-        if (bgImg.image != nil) bgImg.image = nil;
-        if (![bgImg.backgroundColor isEqual:[UIColor clearColor]]) bgImg.backgroundColor = [UIColor clearColor];
+        if (bgImg.image && bgImg.image != wcl_clearImage()) {
+            objc_setAssociatedObject(bgImg, &kWCLOrigImgKey, bgImg.image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            bgImg.image = wcl_clearImage();
+        }
+        if (![bgImg.backgroundColor isEqual:[UIColor clearColor]]) {
+            bgImg.backgroundColor = [UIColor clearColor];
+        }
     }
 
     if (!glass) {
-        glass = [[WCLiquidGlassView alloc] initWithFrame:bgImg.frame];
+        glass = [[WCLLiquidCapsuleView alloc] initWithFrame:bgImg.frame];
         glass.tag = kWCLBubbleGlassTag;
+        glass.capsuleMode = YES;
         glass.enableShadow = YES;
         [container insertSubview:glass belowSubview:bgImg];
     }
     if (glass.hidden) glass.hidden = NO;
 
-    CGFloat alpha = wcl_float(kWCLBubbleAlphaKey, 0.14);
-    CGFloat refract = wcl_float(kWCLBubbleRefractKey, 0.80);
-    CGFloat radius = wcl_float(kWCLBubbleRadiusKey, 18.0);
-    BOOL isOutgoing = CGRectGetMidX(bgImg.frame) > (CGRectGetWidth(container.bounds) * 0.5);
-    NSInteger colorIdx = wcl_int(isOutgoing ? kWCLBubbleOutColorKey : kWCLBubbleInColorKey, 0);
+    BOOL isOutgoing = wcl_isOutgoingCell(cellView, bgImg, container);
+    NSInteger colorIdx = isOutgoing ? gPrefs.bubbleOutColorIdx : gPrefs.bubbleInColorIdx;
+    wcl_applyLiquidProps(glass, isOutgoing, colorIdx, gPrefs.bubbleAlpha);
+    glass.maxCornerRadius = gPrefs.bubbleMaxRadius;
 
-    glass.glassTintColor = wcl_presetColor(colorIdx, isOutgoing, alpha);
-    glass.refractionStrength = refract;
+    // 略微裁掉原气泡小尖角留白，形成对称的液态胶囊轮廓
+    CGRect target = bgImg.frame;
+    if (CGRectGetWidth(target) >= 44.0) {
+        if (isOutgoing) {
+            target.size.width -= 3.0;
+        } else {
+            target.origin.x += 3.0;
+            target.size.width -= 3.0;
+        }
+    }
 
-    if (!CGRectEqualToRect(glass.frame, bgImg.frame) || glass.glassCornerRadius != radius) {
-        glass.frame = bgImg.frame;
-        glass.glassCornerRadius = radius;
+    if (!CGRectEqualToRect(glass.frame, target) || fabs(glass.maxCornerRadius - gPrefs.bubbleMaxRadius) > 0.1) {
+        glass.frame = target;
         [glass setNeedsLayout];
     } else {
-        [glass wcl_applyBackdropMesh];
+        [glass applyBackdropMeshIfNeeded];
     }
 }
 
@@ -810,6 +1390,11 @@ static void wcl_msgLayoutContent(UIView *self, SEL _cmd) {
 
 static void wcl_textLayoutContent(UIView *self, SEL _cmd) {
     if (orig_textLayoutContent) orig_textLayoutContent(self, _cmd);
+    wcl_updateBubbleGlass(self);
+}
+
+static void wcl_msgUpdateStatus(UIView *self, SEL _cmd) {
+    if (orig_msgUpdateStatus) orig_msgUpdateStatus(self, _cmd);
     wcl_updateBubbleGlass(self);
 }
 
@@ -848,7 +1433,9 @@ static void wcl_reloadTableData(id self, SEL _cmd) {
         SEL addCellSel = NSSelectorFromString(@"addCell:");
         SEL insertSecSel = NSSelectorFromString(@"insertSection:At:");
 
-        if ([secCls respondsToSelector:secSel] && [cellCls respondsToSelector:cellSel] && [tableMgr respondsToSelector:insertSecSel]) {
+        if ([secCls respondsToSelector:secSel] &&
+            [cellCls respondsToSelector:cellSel] &&
+            [tableMgr respondsToSelector:insertSecSel]) {
             id section = ((id (*)(id, SEL))objc_msgSend)(secCls, secSel);
             id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃设置");
             if (section && cell && [section respondsToSelector:addCellSel]) {
@@ -861,11 +1448,19 @@ static void wcl_reloadTableData(id self, SEL _cmd) {
 
 #pragma mark - Hook Helpers & Constructor
 
-static void wcl_hookMethod(const char *clsName, SEL sel, IMP newImp, IMP *origOut) {
+static BOOL wcl_isVoidNoArgMethod(Method m) {
+    if (!m || method_getNumberOfArguments(m) != 2) return NO;
+    char *ret = method_copyReturnType(m);
+    BOOL ok = (ret && ret[0] == 'v');
+    if (ret) free(ret);
+    return ok;
+}
+
+static void wcl_hookVoidNoArgMethod(const char *clsName, SEL sel, IMP newImp, IMP *origOut) {
     Class cls = NSClassFromString([NSString stringWithUTF8String:clsName]);
     if (!cls) return;
     Method m = class_getInstanceMethod(cls, sel);
-    if (!m) return;
+    if (!wcl_isVoidNoArgMethod(m)) return;
     IMP prev = method_getImplementation(m);
     if (prev == newImp) return;
     if (origOut) *origOut = prev;
@@ -876,32 +1471,42 @@ static void wcl_hookMethod(const char *clsName, SEL sel, IMP newImp, IMP *origOu
 
 __attribute__((constructor))
 static void wcl_initHooks(void) {
-    // 1. 底栏透明化与悬浮胶囊（MMTabBar 仅在不继承 UITabBar 时单独 Hook）
-    wcl_hookMethod("UITabBar", @selector(layoutSubviews), (IMP)wcl_tabLayoutSubviews, (IMP *)&orig_tabLayoutSubviews);
+    wcl_loadPrefs();
+
+    // 1. 微信主页底栏（仅隐藏背景 + 磨砂样式）
+    Class uiTabCls = [UITabBar class];
     Class mmTabCls = NSClassFromString(@"MMTabBar");
-    if (mmTabCls && ![mmTabCls isSubclassOfClass:[UITabBar class]]) {
-        wcl_hookMethod("MMTabBar", @selector(layoutSubviews), (IMP)wcl_mmTabLayoutSubviews, (IMP *)&orig_mmTabLayoutSubviews);
+    wcl_hookVoidNoArgMethod("UITabBar", @selector(layoutSubviews), (IMP)wcl_tabLayoutSubviews, (IMP *)&orig_tabLayoutSubviews);
+    if (mmTabCls && class_getInstanceMethod(mmTabCls, @selector(layoutSubviews)) != class_getInstanceMethod(uiTabCls, @selector(layoutSubviews))) {
+        wcl_hookVoidNoArgMethod("MMTabBar", @selector(layoutSubviews), (IMP)wcl_mmTabLayoutSubviews, (IMP *)&orig_mmTabLayoutSubviews);
     }
 
-    // 2. 聊天输入框替换
-    wcl_hookMethod("InputToolViewBar", @selector(layoutSubviews), (IMP)wcl_inputBarLayoutSubviews, (IMP *)&orig_inputBarLayout);
-    wcl_hookMethod("MMInputToolView", @selector(layoutSubviews), (IMP)wcl_inputToolLayoutSubviews, (IMP *)&orig_inputToolLayout);
-    wcl_hookMethod("MMGrowTextView", @selector(layoutSubviews), (IMP)wcl_growLayoutSubviews, (IMP *)&orig_growLayout);
+    // 2. 聊天窗口底栏与液态胶囊输入框
+    Class barCls = NSClassFromString(@"InputToolViewBar");
+    Class toolCls = NSClassFromString(@"MMInputToolView");
+    if (barCls) {
+        wcl_hookVoidNoArgMethod("InputToolViewBar", @selector(layoutSubviews), (IMP)wcl_inputBarLayoutSubviews, (IMP *)&orig_inputBarLayout);
+    }
+    if (toolCls && (!barCls || class_getInstanceMethod(toolCls, @selector(layoutSubviews)) != class_getInstanceMethod(barCls, @selector(layoutSubviews)))) {
+        wcl_hookVoidNoArgMethod("MMInputToolView", @selector(layoutSubviews), (IMP)wcl_inputToolLayoutSubviews, (IMP *)&orig_inputToolLayout);
+    }
+    wcl_hookVoidNoArgMethod("MMGrowTextView", @selector(layoutSubviews), (IMP)wcl_growLayoutSubviews, (IMP *)&orig_growLayout);
 
-    // 3. 聊天气泡高通透玻璃（避免子类重复挂接同一 Method）
+    // 3. 聊天气泡液态胶囊
     Class msgCls = NSClassFromString(@"CommonMessageCellView");
     Class txtCls = NSClassFromString(@"TextMessageCellView");
     SEL layoutContentSel = NSSelectorFromString(@"layoutContentView");
-    wcl_hookMethod("CommonMessageCellView", @selector(layoutSubviews), (IMP)wcl_msgLayoutSubviews, (IMP *)&orig_msgLayoutSubviews);
-    wcl_hookMethod("CommonMessageCellView", layoutContentSel, (IMP)wcl_msgLayoutContent, (IMP *)&orig_msgLayoutContent);
+    wcl_hookVoidNoArgMethod("CommonMessageCellView", @selector(layoutSubviews), (IMP)wcl_msgLayoutSubviews, (IMP *)&orig_msgLayoutSubviews);
+    wcl_hookVoidNoArgMethod("CommonMessageCellView", layoutContentSel, (IMP)wcl_msgLayoutContent, (IMP *)&orig_msgLayoutContent);
+    wcl_hookVoidNoArgMethod("CommonMessageCellView", NSSelectorFromString(@"updateStatus"), (IMP)wcl_msgUpdateStatus, (IMP *)&orig_msgUpdateStatus);
     if (msgCls && txtCls && class_getInstanceMethod(txtCls, layoutContentSel) != class_getInstanceMethod(msgCls, layoutContentSel)) {
-        wcl_hookMethod("TextMessageCellView", layoutContentSel, (IMP)wcl_textLayoutContent, (IMP *)&orig_textLayoutContent);
+        wcl_hookVoidNoArgMethod("TextMessageCellView", layoutContentSel, (IMP)wcl_textLayoutContent, (IMP *)&orig_textLayoutContent);
     }
 
     // 4. 微信原生设置页入口
     Class settingCls = NSClassFromString(@"NewSettingViewController");
     if (settingCls) {
         class_addMethod(settingCls, @selector(wcl_openSettingsFromWeChat), (IMP)wcl_openSettingsFromWeChat, "v@:");
-        wcl_hookMethod("NewSettingViewController", NSSelectorFromString(@"reloadTableData"), (IMP)wcl_reloadTableData, (IMP *)&orig_reloadTableData);
+        wcl_hookVoidNoArgMethod("NewSettingViewController", NSSelectorFromString(@"reloadTableData"), (IMP)wcl_reloadTableData, (IMP *)&orig_reloadTableData);
     }
 }
