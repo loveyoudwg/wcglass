@@ -1694,12 +1694,12 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
     objc_setAssociatedObject(btn, &kWCLTabBtnBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void wcl_tabBtnLayoutSubviews(UIView *self, SEL _cmd) {
+static void __attribute__((unused)) wcl_tabBtnLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_tabBtnLayoutSubviews) orig_tabBtnLayoutSubviews(self, _cmd);
     wcl_adjustTabButton(self, nil);
 }
 
-static void wcl_mmTabBtnLayoutSubviews(UIView *self, SEL _cmd) {
+static void __attribute__((unused)) wcl_mmTabBtnLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_mmTabBtnLayoutSubviews) orig_mmTabBtnLayoutSubviews(self, _cmd);
     wcl_adjustTabButton(self, nil);
 }
@@ -1832,7 +1832,7 @@ static void wcl_applyTabFrostedBar(UIView *tabView) {
     }
 }
 
-static void wcl_tabLayoutSubviews(UIView *self, SEL _cmd) {
+static void __attribute__((unused)) wcl_tabLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_tabLayoutSubviews) orig_tabLayoutSubviews(self, _cmd);
     if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1840,7 +1840,7 @@ static void wcl_tabLayoutSubviews(UIView *self, SEL _cmd) {
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void wcl_mmTabLayoutSubviews(UIView *self, SEL _cmd) {
+static void __attribute__((unused)) wcl_mmTabLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_mmTabLayoutSubviews) orig_mmTabLayoutSubviews(self, _cmd);
     if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
