@@ -85,6 +85,25 @@ static const NSInteger kWCLSearchGlassTag    = 952731;
 // Unique Associated Object Keys
 static char kWCLHiddenByUsKey;
 static char kWCLOrigAlphaKey;
+static char kWCLOrigHiddenKey;
+static char kWCLOrigClipsToBoundsKey;
+static char kWCLOrigOpaqueKey;
+static char kWCLOrigEffectKey;
+static char kWCLVisualEffectModifiedKey;
+static char kWCLOrigLayerHiddenKey;
+static char kWCLOrigLayerContentsKey;
+static char kWCLOrigLayerBorderWidthKey;
+static char kWCLOrigLayerBorderColorKey;
+static char kWCLOrigLayerShadowOpacityKey;
+static char kWCLOrigNavBgColorKey;
+static char kWCLOrigNavBarTintColorKey;
+static char kWCLOrigNavOpaqueKey;
+static char kWCLOrigNavLayerBgColorKey;
+static char kWCLOrigWallpaperContentModeKey;
+static char kWCLOrigWallpaperSuperviewFrameKey;
+static char kWCLOrigVCEdgesForExtendedLayoutKey;
+static char kWCLOrigVCExtendedLayoutOpaqueBarsKey;
+static char kWCLTabOrigScrollAppKey;
 static char kWCLOrigImgKey;
 static char kWCLOrigHiImgKey;
 static char kWCLOrigBgColorKey;
@@ -92,6 +111,7 @@ static char kWCLOrigTextColorKey;
 static char kWCLHiddenLayerKey;
 static char kWCLOrigLayerBgKey;
 static char kWCLIconScaledByUsKey;
+static char kWCLIconOrigTransformKey;
 static char kWCLNavItemOrigStdAppKey;
 static char kWCLNavItemOrigScrollAppKey;
 static char kWCLNavItemOrigCompactAppKey;
@@ -363,30 +383,138 @@ static void wcl_setViewHiddenByUs(UIView *v, BOOL hide) {
         if (!hiddenByUs) {
             objc_setAssociatedObject(v, &kWCLHiddenByUsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             objc_setAssociatedObject(v, &kWCLOrigAlphaKey, @(v.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(v, &kWCLOrigHiddenKey, @(v.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        if (!v.hidden) v.hidden = YES;
-        if (v.alpha != 0.0) v.alpha = 0.0;
+        v.hidden = YES;
+        v.alpha = 0.0;
     } else if (hiddenByUs) {
         NSNumber *origAlpha = objc_getAssociatedObject(v, &kWCLOrigAlphaKey);
-        v.hidden = NO;
-        v.alpha = origAlpha ? (CGFloat)[origAlpha doubleValue] : 1.0;
+        NSNumber *origHidden = objc_getAssociatedObject(v, &kWCLOrigHiddenKey);
+        v.hidden = origHidden ? origHidden.boolValue : NO;
+        v.alpha = origAlpha ? (CGFloat)origAlpha.doubleValue : 1.0;
         objc_setAssociatedObject(v, &kWCLHiddenByUsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(v, &kWCLOrigAlphaKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(v, &kWCLOrigHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+static void wcl_setClipsToBoundsByUs(UIView *view, BOOL clips) {
+    if (!view) return;
+    NSNumber *saved = objc_getAssociatedObject(view, &kWCLOrigClipsToBoundsKey);
+    if (!saved) {
+        objc_setAssociatedObject(view, &kWCLOrigClipsToBoundsKey, @(view.clipsToBounds), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    view.clipsToBounds = clips;
+}
+
+static void wcl_restoreClipsToBoundsByUs(UIView *view) {
+    if (!view) return;
+    NSNumber *saved = objc_getAssociatedObject(view, &kWCLOrigClipsToBoundsKey);
+    if (saved) {
+        view.clipsToBounds = saved.boolValue;
+        objc_setAssociatedObject(view, &kWCLOrigClipsToBoundsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+static void wcl_setOpaqueByUs(UIView *view, BOOL opaque) {
+    if (!view) return;
+    if (!objc_getAssociatedObject(view, &kWCLOrigOpaqueKey)) {
+        objc_setAssociatedObject(view, &kWCLOrigOpaqueKey, @(view.opaque), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    view.opaque = opaque;
+}
+
+static void wcl_restoreOpaqueByUs(UIView *view) {
+    if (!view) return;
+    NSNumber *saved = objc_getAssociatedObject(view, &kWCLOrigOpaqueKey);
+    if (saved) {
+        view.opaque = saved.boolValue;
+        objc_setAssociatedObject(view, &kWCLOrigOpaqueKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+static void wcl_setExtendedLayoutByUs(UIViewController *vc) {
+    if (!vc) return;
+    if (!objc_getAssociatedObject(vc, &kWCLOrigVCEdgesForExtendedLayoutKey)) {
+        objc_setAssociatedObject(vc, &kWCLOrigVCEdgesForExtendedLayoutKey, @(vc.edgesForExtendedLayout), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(vc, &kWCLOrigVCExtendedLayoutOpaqueBarsKey, @(vc.extendedLayoutIncludesOpaqueBars), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    vc.edgesForExtendedLayout = UIRectEdgeAll;
+    vc.extendedLayoutIncludesOpaqueBars = YES;
+}
+
+static void wcl_restoreExtendedLayoutByUs(UIViewController *vc) {
+    if (!vc) return;
+    NSNumber *edges = objc_getAssociatedObject(vc, &kWCLOrigVCEdgesForExtendedLayoutKey);
+    NSNumber *opaqueBars = objc_getAssociatedObject(vc, &kWCLOrigVCExtendedLayoutOpaqueBarsKey);
+    if (edges) vc.edgesForExtendedLayout = (UIRectEdge)edges.unsignedIntegerValue;
+    if (opaqueBars) vc.extendedLayoutIncludesOpaqueBars = opaqueBars.boolValue;
+    objc_setAssociatedObject(vc, &kWCLOrigVCEdgesForExtendedLayoutKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(vc, &kWCLOrigVCExtendedLayoutOpaqueBarsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void wcl_setVisualEffectByUs(UIVisualEffectView *view, BOOL clear) {
+    if (!view) return;
+    BOOL modified = [objc_getAssociatedObject(view, &kWCLVisualEffectModifiedKey) boolValue];
+    if (clear) {
+        if (!modified) {
+            id original = view.effect ?: (id)[NSNull null];
+            objc_setAssociatedObject(view, &kWCLOrigEffectKey, original, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(view, &kWCLVisualEffectModifiedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        view.effect = nil;
+    } else if (modified) {
+        id original = objc_getAssociatedObject(view, &kWCLOrigEffectKey);
+        view.effect = (original == (id)[NSNull null]) ? nil : (UIVisualEffect *)original;
+        objc_setAssociatedObject(view, &kWCLOrigEffectKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(view, &kWCLVisualEffectModifiedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+static void wcl_setLayerVisualsForBubble(UIView *view, BOOL clear) {
+    if (!view) return;
+    CALayer *layer = view.layer;
+    if (clear) {
+        if (!objc_getAssociatedObject(layer, &kWCLOrigLayerContentsKey)) {
+            id contents = layer.contents ?: (id)[NSNull null];
+            objc_setAssociatedObject(layer, &kWCLOrigLayerContentsKey, contents, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(layer, &kWCLOrigLayerBorderWidthKey, @(layer.borderWidth), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            id borderColor = layer.borderColor ? (id)[UIColor colorWithCGColor:layer.borderColor] : (id)[NSNull null];
+            objc_setAssociatedObject(layer, &kWCLOrigLayerBorderColorKey, borderColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(layer, &kWCLOrigLayerShadowOpacityKey, @(layer.shadowOpacity), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        layer.contents = nil;
+        layer.borderWidth = 0.0;
+        layer.shadowOpacity = 0.0;
+    } else {
+        id contents = objc_getAssociatedObject(layer, &kWCLOrigLayerContentsKey);
+        if (contents) layer.contents = (contents == (id)[NSNull null]) ? nil : contents;
+        NSNumber *borderWidth = objc_getAssociatedObject(layer, &kWCLOrigLayerBorderWidthKey);
+        if (borderWidth) layer.borderWidth = borderWidth.doubleValue;
+        id borderColor = objc_getAssociatedObject(layer, &kWCLOrigLayerBorderColorKey);
+        if (borderColor) layer.borderColor = (borderColor == (id)[NSNull null]) ? nil : [(UIColor *)borderColor CGColor];
+        NSNumber *shadowOpacity = objc_getAssociatedObject(layer, &kWCLOrigLayerShadowOpacityKey);
+        if (shadowOpacity) layer.shadowOpacity = shadowOpacity.floatValue;
+        objc_setAssociatedObject(layer, &kWCLOrigLayerContentsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(layer, &kWCLOrigLayerBorderWidthKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(layer, &kWCLOrigLayerBorderColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(layer, &kWCLOrigLayerShadowOpacityKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
 
 static void wcl_setBgClearedByUs(UIView *v, BOOL clear) {
     if (!v) return;
-    UIColor *saved = objc_getAssociatedObject(v, &kWCLOrigBgColorKey);
+    id saved = objc_getAssociatedObject(v, &kWCLOrigBgColorKey);
     if (clear) {
-        if (!saved && v.backgroundColor && ![v.backgroundColor isEqual:[UIColor clearColor]]) {
-            objc_setAssociatedObject(v, &kWCLOrigBgColorKey, v.backgroundColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
         if (![v.backgroundColor isEqual:[UIColor clearColor]]) {
+            if (!saved) {
+                id original = v.backgroundColor ?: (id)[NSNull null];
+                objc_setAssociatedObject(v, &kWCLOrigBgColorKey, original, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
             v.backgroundColor = [UIColor clearColor];
         }
     } else if (saved) {
-        v.backgroundColor = saved;
+        v.backgroundColor = (saved == (id)[NSNull null]) ? nil : (UIColor *)saved;
         objc_setAssociatedObject(v, &kWCLOrigBgColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
@@ -449,13 +577,16 @@ static void wcl_clearLayersInView(UIView *v, CGFloat refW, CGFloat refH, BOOL to
                               (layer.backgroundColor && CGColorGetAlpha(layer.backgroundColor) > 0.01));
         if ((isBodyLayer || isStripLayer || isLineLayer) && isFilledLayer) {
             if (clear) {
-                if (![objc_getAssociatedObject(layer, &kWCLHiddenLayerKey) boolValue]) {
+                if (!objc_getAssociatedObject(layer, &kWCLHiddenLayerKey)) {
                     objc_setAssociatedObject(layer, &kWCLHiddenLayerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    objc_setAssociatedObject(layer, &kWCLOrigLayerHiddenKey, @(layer.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 }
-                if (!layer.hidden) layer.hidden = YES;
+                layer.hidden = YES;
             } else if ([objc_getAssociatedObject(layer, &kWCLHiddenLayerKey) boolValue]) {
-                layer.hidden = NO;
+                NSNumber *origHidden = objc_getAssociatedObject(layer, &kWCLOrigLayerHiddenKey);
+                layer.hidden = origHidden ? origHidden.boolValue : NO;
                 objc_setAssociatedObject(layer, &kWCLHiddenLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(layer, &kWCLOrigLayerHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
         }
     }
@@ -1947,17 +2078,37 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
         }
     }
 
-    btn.clipsToBounds = NO;
-    if (tabView) tabView.clipsToBounds = NO;
+    if (hideLabels) {
+        wcl_setClipsToBoundsByUs(btn, NO);
+        if (tabView) wcl_setClipsToBoundsByUs(tabView, NO);
+    } else {
+        wcl_restoreClipsToBoundsByUs(btn);
+        if (tabView) wcl_restoreClipsToBoundsByUs(tabView);
+    }
 
     NSArray<UIView *> *icons = (priorityIcons.count > 0) ? priorityIcons : fallbackIcons;
+    if (!hideLabels) {
+        // 关闭标签隐藏后遍历整个按钮子树，防止微信重建图标节点时旧的裁剪/变换状态残留。
+        for (UIView *candidate in toCheck) {
+            wcl_restoreClipsToBoundsByUs(candidate);
+            if ([objc_getAssociatedObject(candidate, &kWCLIconScaledByUsKey) boolValue]) {
+                NSValue *origTransform = objc_getAssociatedObject(candidate, &kWCLIconOrigTransformKey);
+                candidate.transform = origTransform ? origTransform.CGAffineTransformValue : CGAffineTransformIdentity;
+                objc_setAssociatedObject(candidate, &kWCLIconScaledByUsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(candidate, &kWCLIconOrigTransformKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [btn setNeedsLayout];
+            }
+        }
+    }
     for (UIView *icon in icons) {
-        if (icon.superview) icon.superview.clipsToBounds = NO;
         if (hideLabels) {
+            if (icon.superview) wcl_setClipsToBoundsByUs(icon.superview, NO);
+            if (![objc_getAssociatedObject(icon, &kWCLIconScaledByUsKey) boolValue]) {
+                objc_setAssociatedObject(icon, &kWCLIconOrigTransformKey, [NSValue valueWithCGAffineTransform:icon.transform], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
             objc_setAssociatedObject(icon, &kWCLIconScaledByUsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             // 先重置为单位矩阵再读取 AutoLayout 原始中心点，用纯 transform 平移+缩放，彻底避免被约束拉回
-            CGAffineTransform prevT = icon.transform;
-            if (!CGAffineTransformIsIdentity(prevT)) {
+            if (!CGAffineTransformIsIdentity(icon.transform)) {
                 icon.transform = CGAffineTransformIdentity;
             }
             CGFloat dx = 0.0, dy = 0.0;
@@ -1974,9 +2125,14 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
             targetT = CGAffineTransformScale(targetT, iconScale, iconScale);
             icon.transform = targetT;
         } else if ([objc_getAssociatedObject(icon, &kWCLIconScaledByUsKey) boolValue]) {
-            icon.transform = CGAffineTransformIdentity;
+            NSValue *origTransform = objc_getAssociatedObject(icon, &kWCLIconOrigTransformKey);
+            icon.transform = origTransform ? origTransform.CGAffineTransformValue : CGAffineTransformIdentity;
             objc_setAssociatedObject(icon, &kWCLIconScaledByUsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(icon, &kWCLIconOrigTransformKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (icon.superview) wcl_restoreClipsToBoundsByUs(icon.superview);
             [btn setNeedsLayout];
+        } else if (!hideLabels && icon.superview) {
+            wcl_restoreClipsToBoundsByUs(icon.superview);
         }
     }
 
@@ -2172,13 +2328,14 @@ static void wcl_applyTabFrostedBar(UIView *tabView, BOOL animatedSelection) {
             if (tb.shadowImage) objc_setAssociatedObject(tb, &kWCLTabOrigShImgKey, tb.shadowImage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             if (@available(iOS 15.0, *)) {
                 if (tb.standardAppearance) objc_setAssociatedObject(tb, &kWCLTabOrigAppKey, tb.standardAppearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                if (tb.scrollEdgeAppearance) objc_setAssociatedObject(tb, &kWCLTabOrigScrollAppKey, tb.scrollEdgeAppearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
         }
         if (on) {
-            if (![tb.backgroundColor isEqual:[UIColor clearColor]]) tb.backgroundColor = [UIColor clearColor];
-            tb.opaque = NO;
+            wcl_setBgClearedByUs(tb, YES);
+            wcl_setOpaqueByUs(tb, NO);
             tb.translucent = YES;
-            tb.clipsToBounds = NO;
+            wcl_setClipsToBoundsByUs(tb, NO);
             if (tb.backgroundImage != wcl_clearImage()) tb.backgroundImage = wcl_clearImage();
             if (tb.shadowImage != wcl_clearImage()) tb.shadowImage = wcl_clearImage();
             if (@available(iOS 15.0, *)) {
@@ -2190,14 +2347,18 @@ static void wcl_applyTabFrostedBar(UIView *tabView, BOOL animatedSelection) {
                 tb.scrollEdgeAppearance = app;
             }
         } else {
+            wcl_setBgClearedByUs(tb, NO);
+            wcl_restoreOpaqueByUs(tb);
+            wcl_restoreClipsToBoundsByUs(tb);
+            NSNumber *origTrans = objc_getAssociatedObject(tb, &kWCLTabOrigTransKey);
+            if (origTrans) tb.translucent = origTrans.boolValue;
             if (tb.backgroundImage == wcl_clearImage()) tb.backgroundImage = objc_getAssociatedObject(tb, &kWCLTabOrigBgImgKey);
             if (tb.shadowImage == wcl_clearImage()) tb.shadowImage = objc_getAssociatedObject(tb, &kWCLTabOrigShImgKey);
             if (@available(iOS 15.0, *)) {
                 UITabBarAppearance *origApp = objc_getAssociatedObject(tb, &kWCLTabOrigAppKey);
-                if (origApp && tb.standardAppearance != origApp) {
-                    tb.standardAppearance = origApp;
-                    tb.scrollEdgeAppearance = origApp;
-                }
+                UITabBarAppearance *origScrollApp = objc_getAssociatedObject(tb, &kWCLTabOrigScrollAppKey);
+                if (origApp && tb.standardAppearance != origApp) tb.standardAppearance = origApp;
+                if (origScrollApp) tb.scrollEdgeAppearance = origScrollApp;
             }
         }
     } else {
@@ -2345,9 +2506,13 @@ static void wcl_applyGlobalBgToVC(UIViewController *vc, BOOL forceClearTable) {
 
     if (!bgImg) {
         if (bgView) bgView.hidden = YES;
+        wcl_setBgClearedByUs(vc.view, NO);
         if (!forceClearTable) {
             for (UIView *sub in vc.view.subviews) {
-                if ([sub isKindOfClass:[UITableView class]]) wcl_setBgClearedByUs(sub, NO);
+                if ([sub isKindOfClass:[UITableView class]]) {
+                    wcl_setBgClearedByUs(sub, NO);
+                    wcl_restoreOpaqueByUs(sub);
+                }
             }
         }
         return;
@@ -2370,7 +2535,7 @@ static void wcl_applyGlobalBgToVC(UIViewController *vc, BOOL forceClearTable) {
     for (UIView *sub in vc.view.subviews) {
         if ([sub isKindOfClass:[UITableView class]]) {
             wcl_setBgClearedByUs(sub, YES);
-            sub.opaque = NO;
+            wcl_setOpaqueByUs(sub, NO);
         }
     }
 }
@@ -2451,9 +2616,9 @@ static void wcl_clearNavBarBackgroundViews(UINavigationBar *navBar, BOOL clear) 
             wcl_setViewHiddenByUs(sub, clear);
             if (clear) {
                 wcl_setBgClearedByUs(sub, YES);
-                sub.opaque = NO;
+                wcl_setOpaqueByUs(sub, NO);
                 if ([sub isKindOfClass:[UIVisualEffectView class]]) {
-                    ((UIVisualEffectView *)sub).effect = nil;
+                    wcl_setVisualEffectByUs((UIVisualEffectView *)sub, YES);
                 }
                 for (UIView *child in sub.subviews) {
                     wcl_setViewHiddenByUs(child, YES);
@@ -2461,6 +2626,10 @@ static void wcl_clearNavBarBackgroundViews(UINavigationBar *navBar, BOOL clear) 
                 }
             } else {
                 wcl_setBgClearedByUs(sub, NO);
+                wcl_restoreOpaqueByUs(sub);
+                if ([sub isKindOfClass:[UIVisualEffectView class]]) {
+                    wcl_setVisualEffectByUs((UIVisualEffectView *)sub, NO);
+                }
                 for (UIView *child in sub.subviews) {
                     wcl_setViewHiddenByUs(child, NO);
                     wcl_setBgClearedByUs(child, NO);
@@ -2482,8 +2651,7 @@ static void wcl_applyMainTabNavTransparent(UIViewController *vc) {
     BOOL clearNav = (gPrefs.masterEnabled && gPrefs.navHideBg);
 
     if (clearNav) {
-        vc.edgesForExtendedLayout = UIRectEdgeAll;
-        vc.extendedLayoutIncludesOpaqueBars = YES;
+        wcl_setExtendedLayoutByUs(vc);
 
         navBar.translucent = YES;
         navBar.backgroundColor = [UIColor clearColor];
@@ -2521,7 +2689,7 @@ static void wcl_applyMainTabNavTransparent(UIViewController *vc) {
         for (UIView *sub in vc.view.subviews) {
             if (sub.tag == kWCLGlobalBgTag || sub.tag == kWCLNavGradTag) continue;
             if ([sub isKindOfClass:[UITableView class]] || [sub isKindOfClass:[UICollectionView class]]) {
-                sub.clipsToBounds = NO;
+                wcl_setClipsToBoundsByUs(sub, NO);
                 continue;
             }
             if (CGRectGetMinY(sub.frame) <= 4.0 && CGRectGetHeight(sub.frame) <= 135.0 && CGRectGetWidth(sub.frame) >= viewW - 12.0) {
@@ -2538,14 +2706,19 @@ static void wcl_applyMainTabNavTransparent(UIViewController *vc) {
             }
         }
     } else {
+        wcl_restoreExtendedLayoutByUs(vc);
         wcl_restoreNavBarForVC(vc);
         if (@available(iOS 15.0, *)) {
             vc.navigationItem.standardAppearance = objc_getAssociatedObject(vc.navigationItem, &kWCLNavItemOrigStdAppKey);
             vc.navigationItem.scrollEdgeAppearance = objc_getAssociatedObject(vc.navigationItem, &kWCLNavItemOrigScrollAppKey);
             vc.navigationItem.compactAppearance = objc_getAssociatedObject(vc.navigationItem, &kWCLNavItemOrigCompactAppKey);
         }
+        wcl_clearNavBarBackgroundViews(navBar, NO);
         for (UIView *sub in vc.view.subviews) {
             if (sub.tag == kWCLGlobalBgTag || sub.tag == kWCLNavGradTag) continue;
+            if ([sub isKindOfClass:[UITableView class]] || [sub isKindOfClass:[UICollectionView class]]) {
+                wcl_restoreClipsToBoundsByUs(sub);
+            }
             wcl_setViewHiddenByUs(sub, NO);
         }
     }
@@ -2763,6 +2936,11 @@ static void wcl_saveNavBarStateIfNeeded(UINavigationBar *navBar) {
     if (!navBar || objc_getAssociatedObject(navBar, &kWCLNavOrigSavedKey)) return;
     objc_setAssociatedObject(navBar, &kWCLNavOrigSavedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(navBar, &kWCLNavOrigTransKey, @(navBar.translucent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(navBar, &kWCLOrigNavBgColorKey, navBar.backgroundColor ?: (id)[NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(navBar, &kWCLOrigNavBarTintColorKey, navBar.barTintColor ?: (id)[NSNull null], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(navBar, &kWCLOrigNavOpaqueKey, @(navBar.opaque), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    id layerBg = navBar.layer.backgroundColor ? (id)[UIColor colorWithCGColor:navBar.layer.backgroundColor] : (id)[NSNull null];
+    objc_setAssociatedObject(navBar, &kWCLOrigNavLayerBgColorKey, layerBg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIImage *bgImg = [navBar backgroundImageForBarMetrics:UIBarMetricsDefault];
     if (bgImg) objc_setAssociatedObject(navBar, &kWCLNavOrigBgImgKey, bgImg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (navBar.shadowImage) objc_setAssociatedObject(navBar, &kWCLNavOrigShImgKey, navBar.shadowImage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2779,6 +2957,14 @@ static void wcl_restoreNavBarForVC(UIViewController *vc) {
 
     NSNumber *origTrans = objc_getAssociatedObject(navBar, &kWCLNavOrigTransKey);
     if (origTrans) navBar.translucent = [origTrans boolValue];
+    id origBgColor = objc_getAssociatedObject(navBar, &kWCLOrigNavBgColorKey);
+    if (origBgColor) navBar.backgroundColor = (origBgColor == (id)[NSNull null]) ? nil : (UIColor *)origBgColor;
+    id origBarTint = objc_getAssociatedObject(navBar, &kWCLOrigNavBarTintColorKey);
+    if (origBarTint) navBar.barTintColor = (origBarTint == (id)[NSNull null]) ? nil : (UIColor *)origBarTint;
+    NSNumber *origOpaque = objc_getAssociatedObject(navBar, &kWCLOrigNavOpaqueKey);
+    if (origOpaque) navBar.opaque = origOpaque.boolValue;
+    id origLayerBg = objc_getAssociatedObject(navBar, &kWCLOrigNavLayerBgColorKey);
+    if (origLayerBg) navBar.layer.backgroundColor = (origLayerBg == (id)[NSNull null]) ? nil : [(UIColor *)origLayerBg CGColor];
     UIImage *bgImg = objc_getAssociatedObject(navBar, &kWCLNavOrigBgImgKey);
     [navBar setBackgroundImage:bgImg forBarMetrics:UIBarMetricsDefault];
     navBar.shadowImage = objc_getAssociatedObject(navBar, &kWCLNavOrigShImgKey);
@@ -2789,6 +2975,8 @@ static void wcl_restoreNavBarForVC(UIViewController *vc) {
         navBar.compactAppearance = objc_getAssociatedObject(navBar, &kWCLNavOrigCompactAppKey);
     }
 
+    wcl_restoreClipsToBoundsByUs(navBar);
+    wcl_clearNavBarBackgroundViews(navBar, NO);
     for (UIView *sub in navBar.subviews) {
         if (sub.tag == kWCLNavLeftGlassTag || sub.tag == kWCLNavRightGlassTag) {
             sub.hidden = YES;
@@ -2880,11 +3068,15 @@ static void wcl_applyChatNavStyle(UIViewController *vc) {
         wcl_restoreNavBarForVC(vc);
         return;
     }
+    // 仅保留标题/按钮玻璃时，先恢复导航栏原背景，再叠加自定义胶囊，避免上次透明模式残留。
+    if (!clearBg && navGlass) {
+        wcl_restoreNavBarForVC(vc);
+    }
 
     if (clearBg) {
         navBar.translucent = YES;
         navBar.backgroundColor = [UIColor clearColor];
-        navBar.clipsToBounds = NO;
+        wcl_setClipsToBoundsByUs(navBar, NO);
         [navBar setBackgroundImage:wcl_clearImage() forBarMetrics:UIBarMetricsDefault];
         navBar.shadowImage = wcl_clearImage();
         if (@available(iOS 15.0, *)) {
@@ -2907,6 +3099,12 @@ static void wcl_applyChatNavStyle(UIViewController *vc) {
         } else if ([cls containsString:@"ContentView"]) {
             contentView = sub;
         }
+    }
+    if (clearBg) {
+        wcl_clearNavBarBackgroundViews(navBar, YES);
+    } else {
+        wcl_restoreClipsToBoundsByUs(navBar);
+        wcl_clearNavBarBackgroundViews(navBar, NO);
     }
 
     if (navGlass) {
@@ -2980,9 +3178,11 @@ static void wcl_extendChatWallpaperAndTable(UIViewController *vc) {
     BOOL clearBg = on && (gPrefs.navHideBg || gPrefs.inputHideBg);
 
     if (clearBg) {
-        vc.edgesForExtendedLayout = UIRectEdgeAll;
-        vc.extendedLayoutIncludesOpaqueBars = YES;
-        vc.view.clipsToBounds = YES;
+        wcl_setExtendedLayoutByUs(vc);
+        wcl_setClipsToBoundsByUs(vc.view, YES);
+    } else {
+        wcl_restoreExtendedLayoutByUs(vc);
+        wcl_restoreClipsToBoundsByUs(vc.view);
     }
 
     wcl_applyGlobalBgToVC(vc, clearBg);
@@ -3032,14 +3232,20 @@ static void wcl_extendChatWallpaperAndTable(UIViewController *vc) {
                 }
                 UIView *wpSup = wallpaper.superview;
                 if (wpSup && wpSup != vc.view) {
-                    wpSup.clipsToBounds = NO;
+                    wcl_setClipsToBoundsByUs(wpSup, NO);
                     if (![wpSup isKindOfClass:[UITableView class]]) {
+                        if (!objc_getAssociatedObject(wpSup, &kWCLOrigWallpaperSuperviewFrameKey)) {
+                            objc_setAssociatedObject(wpSup, &kWCLOrigWallpaperSuperviewFrameKey, [NSValue valueWithCGRect:wpSup.frame], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        }
                         wpSup.frame = [wpSup.superview convertRect:fullBounds fromView:vc.view];
                         wcl_setBgClearedByUs(wpSup, YES);
                     }
                 }
+                if (!objc_getAssociatedObject(wallpaper, &kWCLOrigWallpaperContentModeKey)) {
+                    objc_setAssociatedObject(wallpaper, &kWCLOrigWallpaperContentModeKey, @(wallpaper.contentMode), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
                 wallpaper.contentMode = UIViewContentModeScaleAspectFill;
-                wallpaper.clipsToBounds = YES;
+                wcl_setClipsToBoundsByUs(wallpaper, YES);
                 CGRect wpTarget = (wpSup && wpSup != vc.view) ? [wpSup convertRect:fullBounds fromView:vc.view] : fullBounds;
                 if (!CGRectEqualToRect(wallpaper.frame, wpTarget)) {
                     wallpaper.frame = wpTarget;
@@ -3050,18 +3256,42 @@ static void wcl_extendChatWallpaperAndTable(UIViewController *vc) {
                     wallpaper.frame = [origF CGRectValue];
                     objc_setAssociatedObject(wallpaper, &kWCLOrigWallpaperFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 }
+                NSNumber *origContentMode = objc_getAssociatedObject(wallpaper, &kWCLOrigWallpaperContentModeKey);
+                if (origContentMode) {
+                    wallpaper.contentMode = (UIViewContentMode)origContentMode.integerValue;
+                    objc_setAssociatedObject(wallpaper, &kWCLOrigWallpaperContentModeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
+                wcl_restoreClipsToBoundsByUs(wallpaper);
+                UIView *wpSup = wallpaper.superview;
+                if (wpSup && wpSup != vc.view) {
+                    wcl_restoreClipsToBoundsByUs(wpSup);
+                    if (![wpSup isKindOfClass:[UITableView class]]) {
+                        NSValue *origParentFrame = objc_getAssociatedObject(wpSup, &kWCLOrigWallpaperSuperviewFrameKey);
+                        if (origParentFrame) {
+                            wpSup.frame = origParentFrame.CGRectValue;
+                            objc_setAssociatedObject(wpSup, &kWCLOrigWallpaperSuperviewFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        }
+                        wcl_setBgClearedByUs(wpSup, NO);
+                    }
+                }
             }
         }
     }
 
     if (tableView) {
         wcl_setBgClearedByUs(tableView, clearBg);
-        tableView.opaque = !clearBg;
-        tableView.clipsToBounds = !clearBg;
+        if (clearBg) {
+            wcl_setOpaqueByUs(tableView, NO);
+            wcl_setClipsToBoundsByUs(tableView, NO);
+        } else {
+            wcl_restoreOpaqueByUs(tableView);
+            wcl_restoreClipsToBoundsByUs(tableView);
+        }
         if (tableView.superview && tableView.superview != vc.view &&
             CGRectGetWidth(tableView.superview.frame) >= fullBounds.size.width * 0.90) {
             wcl_setBgClearedByUs(tableView.superview, clearBg);
-            tableView.superview.clipsToBounds = !clearBg;
+            if (clearBg) wcl_setClipsToBoundsByUs(tableView.superview, NO);
+            else wcl_restoreClipsToBoundsByUs(tableView.superview);
         }
     }
 
@@ -3351,6 +3581,9 @@ static void wcl_decorateCompactButton(UIView *btnView, BOOL enabled) {
 
     if (!enabled || btnView.hidden || btnView.alpha <= 0.05 || (!isCircle && !isVoicePill)) {
         if (glass && !glass.hidden) glass.hidden = YES;
+        wcl_setBgClearedByUs(btnView, NO);
+        wcl_restoreClipsToBoundsByUs(btnView);
+        for (UIView *sub in btnView.subviews) wcl_setViewHiddenByUs(sub, NO);
         return;
     }
 
@@ -3364,7 +3597,7 @@ static void wcl_decorateCompactButton(UIView *btnView, BOOL enabled) {
         }
     }
 
-    btnView.clipsToBounds = NO;
+    wcl_setClipsToBoundsByUs(btnView, NO);
     if (!glass) {
         glass = [[WCLLiquidCapsuleView alloc] initWithFrame:b];
         glass.tag = kWCLChatBtnTag;
@@ -3879,13 +4112,12 @@ static void wcl_markNativeBubbleImageView(UIImageView *iv, BOOL block) {
     if (!iv) return;
     if (block) {
         objc_setAssociatedObject(iv, &kWCLBlockedBubbleKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        // 先保存并清理 CALayer，再替换 UIImageView.image，避免把透明占位图误保存为原图。
+        wcl_setLayerVisualsForBubble(iv, YES);
         wcl_setImageClearedByUs(iv, YES);
         wcl_setBgClearedByUs(iv, YES);
         wcl_clearLayersInView(iv, CGRectGetWidth(iv.bounds), CGRectGetHeight(iv.bounds), NO, YES);
-        iv.opaque = NO;
-        iv.layer.contents = nil;
-        iv.layer.borderWidth = 0.0;
-        iv.layer.shadowOpacity = 0.0;
+        wcl_setOpaqueByUs(iv, NO);
         if (iv.subviews.count == 0) {
             wcl_setViewHiddenByUs(iv, YES);
         } else {
@@ -3896,6 +4128,8 @@ static void wcl_markNativeBubbleImageView(UIImageView *iv, BOOL block) {
         wcl_setViewHiddenByUs(iv, NO);
         wcl_setImageClearedByUs(iv, NO);
         wcl_setBgClearedByUs(iv, NO);
+        wcl_restoreOpaqueByUs(iv);
+        wcl_setLayerVisualsForBubble(iv, NO);
         wcl_clearLayersInView(iv, CGRectGetWidth(iv.bounds), CGRectGetHeight(iv.bounds), NO, NO);
     }
 }
@@ -3918,10 +4152,9 @@ static void wcl_clearAllNativeBubbleBackgrounds(UIView *view, UIView *rootCell, 
             ([sub isKindOfClass:[UITextView class]] && ![cls containsString:@"GrowText"]) ||
             [cls containsString:@"RichText"]) {
             wcl_setBgClearedByUs(sub, clear);
-            if (clear) {
-                sub.opaque = NO;
-                sub.layer.backgroundColor = [UIColor clearColor].CGColor;
-            }
+            if (clear) wcl_setOpaqueByUs(sub, NO);
+            else wcl_restoreOpaqueByUs(sub);
+            wcl_clearLayersInView(sub, CGRectGetWidth(sub.bounds), CGRectGetHeight(sub.bounds), NO, clear);
             continue;
         }
 
@@ -3946,11 +4179,14 @@ static void wcl_clearAllNativeBubbleBackgrounds(UIView *view, UIView *rootCell, 
         } else if (matchesBubbleSize) {
             // 普通 UIView 气泡底板或圆角容器：清掉底色与背景图层，避免与玻璃叠加
             wcl_setBgClearedByUs(sub, clear);
-            sub.opaque = !clear;
-            wcl_clearLayersInView(sub, CGRectGetWidth(sub.bounds), CGRectGetHeight(sub.bounds), NO, clear);
             if (clear) {
-                sub.layer.borderWidth = 0.0;
+                wcl_setOpaqueByUs(sub, NO);
+                wcl_setLayerVisualsForBubble(sub, YES);
+            } else {
+                wcl_restoreOpaqueByUs(sub);
+                wcl_setLayerVisualsForBubble(sub, NO);
             }
+            wcl_clearLayersInView(sub, CGRectGetWidth(sub.bounds), CGRectGetHeight(sub.bounds), NO, clear);
         }
 
         if (sub.subviews.count > 0) {
@@ -4109,6 +4345,7 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
             if (isPay) {
                 if (container != cellView && CGRectGetWidth(container.bounds) <= CGRectGetWidth(cellView.bounds) * 0.90) {
                     wcl_setBgClearedByUs(container, NO);
+                    wcl_restoreOpaqueByUs(container);
                     wcl_clearLayersInView(container, CGRectGetWidth(container.bounds), CGRectGetHeight(container.bounds), NO, NO);
                 }
                 wcl_clearPayCardBackground(container, rawFrame, 0, NO);
@@ -4134,7 +4371,7 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     if (isPay) {
         if (container != cellView && CGRectGetWidth(container.bounds) <= CGRectGetWidth(cellView.bounds) * 0.90) {
             wcl_setBgClearedByUs(container, YES);
-            container.opaque = NO;
+            wcl_setOpaqueByUs(container, NO);
             wcl_clearLayersInView(container, CGRectGetWidth(container.bounds), CGRectGetHeight(container.bounds), NO, YES);
         }
         wcl_clearPayCardBackground(container, rawFrame, 0, YES);
