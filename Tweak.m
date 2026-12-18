@@ -255,7 +255,7 @@ static void wcl_loadPrefs(void) {
 
     gPrefs.roundAvatar        = wcl_udBool(ud, kWCLRoundAvatarKey, NO);
     gPrefs.tabHideLabels      = wcl_udBool(ud, kWCLTabHideLabelsKey, YES);
-    gPrefs.tabIconScale       = wcl_udFloat(ud, kWCLTabIconScaleKey, 1.25);
+    gPrefs.tabIconScale       = wcl_udFloat(ud, kWCLTabIconScaleKey, 1.35);
 
     gPrefs.bubbleEnabled      = wcl_udBool(ud, kWCLBubbleEnabledKey, YES);
     gBubbleInLightBg   = wcl_colorFromHex(wcl_udHex(ud, kWCLBubbleInLightBgKey, @"#FFFFFF"), [UIColor whiteColor]);
@@ -470,12 +470,17 @@ static UIViewController *wcl_topViewController(void) {
     return topVC;
 }
 
-#pragma mark - Cached Safe Mesh Refraction Builder (CAMeshTransform + Rounded-Rect Meniscus Lens)
+#pragma mark - Cached Safe Mesh Refraction Builder (边缘加密 20×14 弯月透镜网格 · 对齐 2.0.1)
+
+typedef struct {
+    float m[20];
+} WCLColorMatrix;
 
 static id wcl_buildMeshWithInvocation(const WCLMeshVertex *verts, size_t vCount, const WCLMeshFace *faces, size_t fCount) {
     Class meshCls = NSClassFromString(@"CAMeshTransform");
     if (!meshCls) return nil;
 
+    id result = nil;
     SEL factorySel = NSSelectorFromString(@"meshTransformWithVertexCount:vertices:faceCount:faces:depthNormalization:");
     if ([meshCls respondsToSelector:factorySel]) {
         @try {
@@ -497,41 +502,45 @@ static id wcl_buildMeshWithInvocation(const WCLMeshVertex *verts, size_t vCount,
                 [inv invoke];
                 __unsafe_unretained id rawResult = nil;
                 [inv getReturnValue:&rawResult];
-                id retained = rawResult;
-                if (retained) return retained;
+                result = rawResult;
             }
         } @catch (NSException *e) {}
     }
 
-    SEL initSel = NSSelectorFromString(@"initWithVertexCount:vertices:faceCount:faces:depthNormalization:");
-    if ([meshCls instancesRespondToSelector:initSel]) {
-        @try {
-            id obj = [meshCls alloc];
-            NSMethodSignature *sig = [obj methodSignatureForSelector:initSel];
-            if (sig && sig.numberOfArguments == 7) {
-                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
-                [inv setTarget:obj];
-                [inv setSelector:initSel];
-                size_t vc = vCount;
-                const void *vp = verts;
-                size_t fc = fCount;
-                const void *fp = faces;
-                NSString *norm = @"none";
-                [inv setArgument:&vc atIndex:2];
-                [inv setArgument:&vp atIndex:3];
-                [inv setArgument:&fc atIndex:4];
-                [inv setArgument:&fp atIndex:5];
-                [inv setArgument:&norm atIndex:6];
-                [inv invoke];
-                __unsafe_unretained id rawResult = nil;
-                [inv getReturnValue:&rawResult];
-                id retained = rawResult;
-                if (retained) return retained;
-            }
-        } @catch (NSException *e) {}
+    if (!result) {
+        SEL initSel = NSSelectorFromString(@"initWithVertexCount:vertices:faceCount:faces:depthNormalization:");
+        if ([meshCls instancesRespondToSelector:initSel]) {
+            @try {
+                id obj = [meshCls alloc];
+                NSMethodSignature *sig = [obj methodSignatureForSelector:initSel];
+                if (sig && sig.numberOfArguments == 7) {
+                    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                    [inv setTarget:obj];
+                    [inv setSelector:initSel];
+                    size_t vc = vCount;
+                    const void *vp = verts;
+                    size_t fc = fCount;
+                    const void *fp = faces;
+                    NSString *norm = @"none";
+                    [inv setArgument:&vc atIndex:2];
+                    [inv setArgument:&vp atIndex:3];
+                    [inv setArgument:&fc atIndex:4];
+                    [inv setArgument:&fp atIndex:5];
+                    [inv setArgument:&norm atIndex:6];
+                    [inv invoke];
+                    __unsafe_unretained id rawResult = nil;
+                    [inv getReturnValue:&rawResult];
+                    result = rawResult;
+                }
+            } @catch (NSException *e) {}
+        }
     }
 
-    return nil;
+    // 显式设为 0，避免 CoreAnimation 自动细分跳过 CABackdropLayer 网格折射
+    if (result) {
+        @try { [result setValue:@0 forKey:@"subdivisionSteps"]; } @catch (NSException *e) {}
+    }
+    return result;
 }
 
 static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat cornerRadius) {
@@ -552,13 +561,29 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     id existing = cache[cacheKey];
     if (existing) return existing;
 
-    const int cols = 12;
-    const int rows = 8;
+    // 边缘高密度非均匀采样：四周圆角玻璃棱边各布置 5 圈密集控制点，弯折顺滑清晰
+    static const CGFloat kU[21] = {
+        0.000, 0.014, 0.032, 0.058, 0.092, 0.135, 0.195, 0.275, 0.375, 0.440,
+        0.500,
+        0.560, 0.625, 0.725, 0.805, 0.865, 0.908, 0.942, 0.968, 0.986, 1.000
+    };
+    static const CGFloat kV[15] = {
+        0.000, 0.018, 0.045, 0.082, 0.132, 0.205, 0.335,
+        0.500,
+        0.665, 0.795, 0.868, 0.918, 0.955, 0.982, 1.000
+    };
+    const int cols = 20;
+    const int rows = 14;
     const size_t vCount = (size_t)((cols + 1) * (rows + 1));
     const size_t fCount = (size_t)(cols * rows);
 
-    WCLMeshVertex verts[13 * 9];
-    WCLMeshFace faces[12 * 8];
+    WCLMeshVertex *verts = (WCLMeshVertex *)calloc(vCount, sizeof(WCLMeshVertex));
+    WCLMeshFace *faces = (WCLMeshFace *)calloc(fCount, sizeof(WCLMeshFace));
+    if (!verts || !faces) {
+        if (verts) free(verts);
+        if (faces) free(faces);
+        return nil;
+    }
 
     CGFloat qStrength = (CGFloat)sBucket / 20.0;
     CGFloat H = 100.0;
@@ -568,15 +593,15 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     CGFloat hy = H * 0.5;
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
-    CGFloat bevel = MIN(MIN(hx, hy) * 0.62, MAX(18.0, R * 0.92));
-    CGFloat maxShiftPx = 22.0 * qStrength;
-    CGFloat centerMag = 0.035 * qStrength;
+    CGFloat bevel = MIN(MIN(hx, hy) * 0.58, MAX(18.0, R * 0.95));
+    CGFloat maxShiftPx = 28.0 * qStrength;
+    CGFloat centerMag = 0.04 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
         for (int x = 0; x <= cols; x++) {
-            CGFloat u = (CGFloat)x / (CGFloat)cols;
-            CGFloat v = (CGFloat)y / (CGFloat)rows;
+            CGFloat u = kU[x];
+            CGFloat v = kV[y];
 
             CGFloat px = (u - 0.5) * W;
             CGFloat py = (v - 0.5) * H;
@@ -603,19 +628,19 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
                 }
             }
 
-            // 边缘弯月透镜折射 + 中心轻微凸镜放大
+            // 中心微凸放大 + 四周圆角弯月透镜边缘折射
             CGFloat su = 0.5 + (u - 0.5) * (1.0 - centerMag);
             CGFloat sv = 0.5 + (v - 0.5) * (1.0 - centerMag);
 
             if (distToEdge < bevel) {
                 CGFloat t = 1.0 - (distToEdge / MAX(bevel, 1.0));
-                CGFloat curve = pow(t, 1.65);
+                CGFloat curve = pow(t, 1.45);
                 CGFloat shift = curve * maxShiftPx;
                 su -= (nx * shift) / MAX(W, 1.0);
                 sv -= (ny * shift) / MAX(H, 1.0);
             }
 
-            verts[vi].from = CGPointMake(MAX(0.002, MIN(0.998, su)), MAX(0.002, MIN(0.998, sv)));
+            verts[vi].from = CGPointMake(MAX(0.003, MIN(0.997, su)), MAX(0.003, MIN(0.997, sv)));
             verts[vi].to.x = u;
             verts[vi].to.y = v;
             verts[vi].to.z = 0.0;
@@ -643,6 +668,9 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     }
 
     id mesh = wcl_buildMeshWithInvocation(verts, vCount, faces, fCount);
+    free(verts);
+    free(faces);
+
     if (mesh) {
         if (cache.count > 64) [cache removeAllObjects];
         cache[cacheKey] = mesh;
@@ -650,11 +678,12 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     return mesh;
 }
 
-#pragma mark - View A: WCDFrostedBarView (简洁悬浮磨砂底栏 · 无选中阴影)
+#pragma mark - View A: WCDFrostedBarView (对齐参考图 64pt 饱满液态玻璃悬浮底栏 · 无选中阴影)
 
 @interface WCDFrostedBarView : UIView
 @property (nonatomic, strong) UIVisualEffectView *blurView;
 @property (nonatomic, strong) UIView *tintOverlay;
+@property (nonatomic, strong) CAGradientLayer *topSheenLayer;
 @property (nonatomic, strong) CAShapeLayer *borderLayer;
 @property (nonatomic, assign) CGFloat glassCornerRadius;
 @property (nonatomic, assign) CGFloat appliedCornerRadius;
@@ -671,7 +700,7 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
         self.userInteractionEnabled = NO;
         self.backgroundColor = [UIColor clearColor];
         self.clipsToBounds = NO;
-        _glassCornerRadius = 29.0;
+        _glassCornerRadius = 32.0;
         _appliedCornerRadius = -1.0;
         _appliedBounds = CGRectNull;
         _appliedFrostAlpha = -1.0;
@@ -686,10 +715,16 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
         _tintOverlay.userInteractionEnabled = NO;
         [_blurView.contentView addSubview:_tintOverlay];
 
+        // 顶部极淡液态高光（还原参考图饱满通透质感）
+        _topSheenLayer = [CAGradientLayer layer];
+        _topSheenLayer.startPoint = CGPointMake(0.5, 0.0);
+        _topSheenLayer.endPoint = CGPointMake(0.5, 0.45);
+        [_blurView.contentView.layer addSublayer:_topSheenLayer];
+
         _borderLayer = [CAShapeLayer layer];
         _borderLayer.fillColor = [UIColor clearColor].CGColor;
         CGFloat scale = MAX([UIScreen mainScreen].scale, 1.0);
-        _borderLayer.lineWidth = 1.0 / scale;
+        _borderLayer.lineWidth = MAX(0.75, 2.0 / scale);
         [_blurView.contentView.layer addSublayer:_borderLayer];
 
         [self updateFrostAppearance];
@@ -699,12 +734,16 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
 
 - (void)updateFrostAppearance {
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    CGFloat a = gPrefs.transparentMode ? (gPrefs.glassColorAlpha * 0.28) : (gPrefs.glassColorAlpha * 0.50);
+    CGFloat a = gPrefs.transparentMode ? (gPrefs.glassColorAlpha * 0.34) : (gPrefs.glassColorAlpha * 0.56);
     UIColor *base = dark ? gGlassDarkColor : gGlassLightColor;
-    self.tintOverlay.backgroundColor = [base colorWithAlphaComponent:MAX(0.08, MIN(0.70, a))];
+    self.tintOverlay.backgroundColor = [base colorWithAlphaComponent:MAX(0.10, MIN(0.72, a))];
+    self.topSheenLayer.colors = @[
+        (id)[UIColor colorWithWhite:1.0 alpha:(dark ? 0.10 : 0.28)].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
+    ];
     self.borderLayer.strokeColor = dark
-        ? [UIColor colorWithWhite:1.0 alpha:0.16].CGColor
-        : [UIColor colorWithWhite:0.0 alpha:0.08].CGColor;
+        ? [UIColor colorWithWhite:1.0 alpha:0.22].CGColor
+        : [UIColor colorWithWhite:1.0 alpha:0.78].CGColor;
     self.appliedFrostAlpha = a;
 }
 
@@ -719,7 +758,7 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     [super layoutSubviews];
     if (CGRectIsEmpty(self.bounds)) return;
 
-    CGFloat targetAlpha = gPrefs.transparentMode ? (gPrefs.glassColorAlpha * 0.28) : (gPrefs.glassColorAlpha * 0.50);
+    CGFloat targetAlpha = gPrefs.transparentMode ? (gPrefs.glassColorAlpha * 0.34) : (gPrefs.glassColorAlpha * 0.56);
     if (fabs(targetAlpha - self.appliedFrostAlpha) > 0.005) {
         [self updateFrostAppearance];
     }
@@ -735,6 +774,7 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     self.blurView.frame = self.bounds;
     self.blurView.layer.cornerRadius = r;
     self.tintOverlay.frame = self.blurView.bounds;
+    self.topSheenLayer.frame = self.blurView.bounds;
     self.borderLayer.frame = self.blurView.bounds;
 
     CGFloat inset = self.borderLayer.lineWidth * 0.5;
@@ -744,28 +784,51 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     }
 
     self.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.layer.shadowOpacity = 0.09;
-    self.layer.shadowOffset = CGSizeMake(0, 4);
-    self.layer.shadowRadius = 12;
+    self.layer.shadowOpacity = 0.12;
+    self.layer.shadowOffset = CGSizeMake(0, 6);
+    self.layer.shadowRadius = 16;
     self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:r].CGPath;
 }
 
 @end
 
-#pragma mark - View B: WCLLiquidCapsuleView (直连 CABackdropLayer 真实弯曲折射 + 无白边)
+#pragma mark - View B: WCLLiquidCapsuleView (严格对齐 2.0.1 CABackdropLayer + 真实弯月折射)
 
 static id wcl_createCAFilter(NSString *name) {
     Class cls = NSClassFromString(@"CAFilter");
     if (!cls || name.length == 0) return nil;
-    SEL selName = NSSelectorFromString(@"filterWithName:");
-    if ([cls respondsToSelector:selName]) {
-        return ((id (*)(id, SEL, id))objc_msgSend)(cls, selName, name);
-    }
     SEL selType = NSSelectorFromString(@"filterWithType:");
     if ([cls respondsToSelector:selType]) {
         return ((id (*)(id, SEL, id))objc_msgSend)(cls, selType, name);
     }
+    SEL selName = NSSelectorFromString(@"filterWithName:");
+    if ([cls respondsToSelector:selName]) {
+        return ((id (*)(id, SEL, id))objc_msgSend)(cls, selName, name);
+    }
     return nil;
+}
+
+static id wcl_buildSaturationColorMatrixFilter(float sat) {
+    id f = wcl_createCAFilter(@"colorMatrix");
+    if (!f) return nil;
+    float s = sat;
+    float inv = 1.0f - s;
+    float R = 0.2126f * inv;
+    float G = 0.7152f * inv;
+    float B = 0.0722f * inv;
+    WCLColorMatrix cm = {{
+        R + s, G,     B,     0.0f, 0.0f,
+        R,     G + s, B,     0.0f, 0.0f,
+        R,     G,     B + s, 0.0f, 0.0f,
+        0.0f,  0.0f,  0.0f,  1.0f, 0.0f
+    }};
+    @try {
+        NSValue *val = [NSValue valueWithBytes:&cm objCType:"{CAColorMatrix=ffffffffffffffffffff}"];
+        [f setValue:val forKey:@"inputColorMatrix"];
+        return f;
+    } @catch (NSException *e) {
+        return nil;
+    }
 }
 
 @interface WCLLiquidCapsuleView : UIView
@@ -814,7 +877,7 @@ static id wcl_createCAFilter(NSString *name) {
 
         _capsuleMode = YES;
         _maxCornerRadius = 20.0;
-        _refractionNorm = 0.55;
+        _refractionNorm = 0.60;
         _blurRadius = 2.0;
         _transparentMode = YES;
         _meshEnabled = NO;
@@ -836,19 +899,17 @@ static id wcl_createCAFilter(NSString *name) {
         _clipLayer.cornerCurve = kCACornerCurveContinuous;
         [self.layer addSublayer:_clipLayer];
 
-        // CABackdropLayer 本身不裁圆角（交给外层 _clipLayer），设 scale=1.0 与 windowServerAware=YES，
-        // 让 CAMeshTransform 在背景采集层上稳定产生边缘弯月折射
+        // 严格对齐 2.0.1 CCLiquidGlassView：绝不设 windowServerAware，保留完整 App 本地实时采样与 mesh 折射
         Class backdropCls = NSClassFromString(@"CABackdropLayer");
         if (backdropCls) {
             @try {
                 CALayer *bd = [[backdropCls alloc] init];
                 if ([bd isKindOfClass:[CALayer class]]) {
-                    CGFloat sc = MAX([UIScreen mainScreen].scale, 1.0);
-                    bd.masksToBounds = NO;
-                    bd.contentsScale = sc;
-                    bd.rasterizationScale = sc;
+                    bd.masksToBounds = YES;
+                    bd.cornerCurve = kCACornerCurveContinuous;
+                    bd.allowsEdgeAntialiasing = YES;
+                    bd.rasterizationScale = 1.0;
                     @try { [bd setValue:@(1.0) forKey:@"scale"]; } @catch (NSException *e) {}
-                    @try { [bd setValue:@YES forKey:@"windowServerAware"]; } @catch (NSException *e) {}
                     _backdropLayer = bd;
                     [_clipLayer addSublayer:_backdropLayer];
                 }
@@ -910,7 +971,7 @@ static id wcl_createCAFilter(NSString *name) {
 - (void)syncWithGlobalParams:(UIColor *)tintColor {
     BOOL chatGlass = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLInputGlassTag || self.tag == kWCLChatBtnTag);
     CGFloat norm = wcl_normalizedRefraction();
-    self.refractionNorm = chatGlass ? MAX(0.55, norm) : norm;
+    self.refractionNorm = chatGlass ? MAX(0.60, norm) : norm;
     self.blurRadius = MAX(0.0, gPrefs.blurRadius);
     self.transparentMode = gPrefs.transparentMode;
     self.meshEnabled = (gPrefs.meshEnabled || chatGlass);
@@ -981,15 +1042,14 @@ static id wcl_createCAFilter(NSString *name) {
                     [filters addObject:blurFilter];
                 } @catch (NSException *e) {}
             }
-            id satFilter = wcl_createCAFilter(@"colorSaturate");
-            if (satFilter) {
-                @try {
-                    [satFilter setValue:@(dark ? 1.35 : 1.65) forKey:@"inputAmount"];
-                    [filters addObject:satFilter];
-                } @catch (NSException *e) {}
+            id cmFilter = wcl_buildSaturationColorMatrixFilter(dark ? 1.30f : 1.50f);
+            if (cmFilter) {
+                [filters addObject:cmFilter];
             }
             @try {
-                self.backdropLayer.filters = filters;
+                [self.backdropLayer setValue:filters forKey:@"filters"];
+                [self.backdropLayer setValue:@(self.transparentMode ? 1.0 : 0.4) forKey:@"scale"];
+                self.backdropLayer.rasterizationScale = 1.0;
                 self.filtersPrepared = YES;
             } @catch (NSException *e) {}
         }
@@ -1087,6 +1147,7 @@ static id wcl_createCAFilter(NSString *name) {
         self.clipLayer.cornerRadius = radius;
         if (self.backdropLayer) {
             self.backdropLayer.frame = self.clipLayer.bounds;
+            self.backdropLayer.cornerRadius = radius;
         }
         self.tintOverlayLayer.frame = self.clipLayer.bounds;
         self.topGlossLayer.frame = self.clipLayer.bounds;
@@ -1687,7 +1748,7 @@ static id wcl_createCAFilter(NSString *name) {
     if (indexPath.row == 0) return [self switchCellWithTitle:@"头像圆角" on:gPrefs.roundAvatar key:kWCLRoundAvatarKey];
     if (indexPath.row == 1) return [self switchCellWithTitle:@"隐藏底栏文字" on:gPrefs.tabHideLabels key:kWCLTabHideLabelsKey];
     if (indexPath.row == 2) {
-        return [[WCLSliderCell alloc] initWithTitle:@"图标放大" min:1.0 max:1.5 value:(float)gPrefs.tabIconScale format:@"%.2fx" onChange:^(float val) {
+        return [[WCLSliderCell alloc] initWithTitle:@"图标放大" min:1.0 max:1.6 value:(float)gPrefs.tabIconScale format:@"%.2fx" onChange:^(float val) {
             [[NSUserDefaults standardUserDefaults] setDouble:val forKey:kWCLTabIconScaleKey];
             wcl_notifyChanged();
         }];
@@ -1806,7 +1867,7 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
     objc_setAssociatedObject(btn, &kWCLTabBtnBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     BOOL hideLabels = (gPrefs.masterEnabled && gPrefs.tabHideLabels);
-    CGFloat iconScale = MAX(1.0, MIN(1.5, gPrefs.tabIconScale));
+    CGFloat iconScale = MAX(1.0, MIN(1.6, gPrefs.tabIconScale));
     UIView *tabView = ownerTab ?: wcl_findOwnerTabView(btn);
 
     CGFloat targetY = CGRectGetMidY(btn.bounds);
@@ -1873,6 +1934,13 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
                 icon.center = targetCenter;
             }
             CGAffineTransform t = CGAffineTransformMakeScale(iconScale, iconScale);
+            if (!CGAffineTransformEqualToTransform(icon.transform, t)) {
+                icon.transform = t;
+            }
+        } else if (gPrefs.masterEnabled) {
+            // 显示文字时对照参考图保持饱满图标比例 (1.12x)
+            objc_setAssociatedObject(icon, &kWCLIconScaledByUsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            CGAffineTransform t = CGAffineTransformMakeScale(1.12, 1.12);
             if (!CGAffineTransformEqualToTransform(icon.transform, t)) {
                 icon.transform = t;
             }
@@ -2021,16 +2089,15 @@ static void wcl_applyTabFrostedBar(UIView *tabView) {
         }
         if (frost.hidden) frost.hidden = NO;
 
-        CGFloat barH = 56.0;
+        CGFloat barH = 64.0;
         CGFloat y = -1.0;
-        if (!CGRectIsNull(itemUnion) && CGRectGetHeight(itemUnion) >= 34.0 && CGRectGetHeight(itemUnion) <= 68.0) {
-            barH = MAX(52.0, MIN(60.0, CGRectGetHeight(itemUnion) + 8.0));
+        if (!CGRectIsNull(itemUnion) && CGRectGetHeight(itemUnion) >= 34.0 && CGRectGetHeight(itemUnion) <= 72.0) {
             y = CGRectGetMidY(itemUnion) - barH * 0.5;
         } else {
             CGFloat contentH = MAX(49.0, tabView.bounds.size.height - tabView.safeAreaInsets.bottom);
             y = (contentH - barH) * 0.5;
         }
-        CGRect targetFrame = CGRectMake(16.0, y, MAX(0.0, tabView.bounds.size.width - 32.0), barH);
+        CGRect targetFrame = CGRectMake(14.0, y, MAX(0.0, tabView.bounds.size.width - 28.0), barH);
         CGFloat radius = barH * 0.5;
         if (!CGRectEqualToRect(frost.frame, targetFrame) || fabs(frost.glassCornerRadius - radius) > 0.1) {
             frost.frame = targetFrame;
