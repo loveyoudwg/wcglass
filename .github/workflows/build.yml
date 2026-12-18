@@ -1,0 +1,59 @@
+name: Build WCLiquidGlass dylib
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: 1. 拉取源码
+        uses: actions/checkout@v4
+
+      - name: 2. 安装 ldid 并配置 Theos
+        run: |
+          brew install ldid
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+
+      - name: 3. 编译 WCLiquidGlass.dylib
+        env:
+          THEOS: ${{ runner.home }}/theos
+        run: |
+          make clean
+          make FINALPACKAGE=1
+
+      - name: 4. Ad-hoc 签名并校验架构
+        run: |
+          DYLIB_PATH=".theos/obj/WCLiquidGlass.dylib"
+          if [ ! -f "$DYLIB_PATH" ]; then
+            echo "未找到编译产物: $DYLIB_PATH"
+            exit 1
+          fi
+          codesign --force --sign - "$DYLIB_PATH"
+          file "$DYLIB_PATH"
+          codesign -dv "$DYLIB_PATH"
+
+      - name: 5. 上传 Artifacts 备份
+        uses: actions/upload-artifact@v4
+        with:
+          name: WCLiquidGlass-dylib
+          path: .theos/obj/WCLiquidGlass.dylib
+          retention-days: 30
+
+      - name: 6. 自动发布到 GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: WCLiquidGlass Build #${{ github.run_number }}
+          body: |
+            - 自动编译并完成 Ad-hoc 签名（支持 arm64 / arm64e）
+            - 适用环境：iOS 16 + TrollFools 注入微信
+            - 微信内长按底栏 1.2 秒可呼出液态玻璃设置菜单
+          files: .theos/obj/WCLiquidGlass.dylib
+          make_latest: true
