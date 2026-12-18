@@ -22,9 +22,8 @@ jobs:
           git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
 
       - name: 3. 编译 WCLiquidGlass.dylib
-        env:
-          THEOS: ${{ runner.home }}/theos
         run: |
+          export THEOS="$HOME/theos"
           make clean
           make FINALPACKAGE=1
 
