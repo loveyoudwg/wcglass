@@ -68,6 +68,7 @@ static NSString *const kWCLSettingsChangedNote    = @"WCLiquidGlass2SettingsDidC
 
 // View Tags
 static const NSInteger kWCLTabFrostTag       = 952716;
+static const NSInteger kWCLTabSelectPillTag  = 952717;
 static const NSInteger kWCLBubbleGlassTag    = 952718;
 static const NSInteger kWCLInputGlassTag     = 952719;
 static const NSInteger kWCLChatBtnTag        = 952721;
@@ -101,6 +102,7 @@ static char kWCLTabOrigBgImgKey;
 static char kWCLTabOrigShImgKey;
 static char kWCLTabOrigTransKey;
 static char kWCLTabOrigOpaqueKey;
+static char kWCLTabSelectedIdxKey;
 static char kWCLInputInitKey;
 static char kWCLChatVCInitKey;
 static char kWCLChatVCBusyKey;
@@ -680,12 +682,11 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     return mesh;
 }
 
-#pragma mark - View A: WCDFrostedBarView (对齐参考图 64pt 饱满液态玻璃悬浮底栏 · 无选中阴影)
+#pragma mark - View A: WCDFrostedBarView (严格对齐 WeChatStyle-1.6.4 WCDFauxGlassView)
 
 @interface WCDFrostedBarView : UIView
 @property (nonatomic, strong) UIVisualEffectView *blurView;
 @property (nonatomic, strong) UIView *tintOverlay;
-@property (nonatomic, strong) CAGradientLayer *topSheenLayer;
 @property (nonatomic, strong) CAShapeLayer *borderLayer;
 @property (nonatomic, assign) CGFloat glassCornerRadius;
 @property (nonatomic, assign) CGFloat appliedCornerRadius;
@@ -702,7 +703,7 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
         self.userInteractionEnabled = NO;
         self.backgroundColor = [UIColor clearColor];
         self.clipsToBounds = NO;
-        _glassCornerRadius = 32.0;
+        _glassCornerRadius = 28.0;
         _appliedCornerRadius = -1.0;
         _appliedBounds = CGRectNull;
         _appliedFrostAlpha = -1.0;
@@ -717,16 +718,10 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
         _tintOverlay.userInteractionEnabled = NO;
         [_blurView.contentView addSubview:_tintOverlay];
 
-        // 顶部极淡液态高光（还原参考图饱满通透质感）
-        _topSheenLayer = [CAGradientLayer layer];
-        _topSheenLayer.startPoint = CGPointMake(0.5, 0.0);
-        _topSheenLayer.endPoint = CGPointMake(0.5, 0.45);
-        [_blurView.contentView.layer addSublayer:_topSheenLayer];
-
         _borderLayer = [CAShapeLayer layer];
         _borderLayer.fillColor = [UIColor clearColor].CGColor;
-        CGFloat scale = MAX([UIScreen mainScreen].scale, 1.0);
-        _borderLayer.lineWidth = MAX(0.75, 2.0 / scale);
+        CGFloat scale = MAX([UIScreen mainScreen].scale, 2.0);
+        _borderLayer.lineWidth = 1.0 / scale;
         [_blurView.contentView.layer addSublayer:_borderLayer];
 
         [self updateFrostAppearance];
@@ -736,25 +731,35 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
 
 - (void)updateFrostAppearance {
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    CGFloat a = MAX(0.0, MIN(1.0, gPrefs.tabBgAlpha));
-    UIColor *base = dark ? gGlassDarkColor : gGlassLightColor;
-    self.tintOverlay.backgroundColor = [base colorWithAlphaComponent:a];
+    CGFloat userAlpha = MAX(0.0, MIN(1.0, gPrefs.tabBgAlpha));
+    // 对齐 WeChatStyle-1.6.4 WCDFauxGlassView 原生配色:
+    // 深色 white=0.18 alpha=0.34, 浅色 white=1.00 alpha=0.46; 并随滑块缩放
+    CGFloat alphaScale = (userAlpha / 0.24);
+    CGFloat tintAlpha = dark ? MIN(0.85, 0.34 * alphaScale) : MIN(0.90, 0.46 * alphaScale);
+    self.tintOverlay.backgroundColor = dark
+        ? [UIColor colorWithWhite:0.18 alpha:tintAlpha]
+        : [UIColor colorWithWhite:1.0 alpha:tintAlpha];
+
     for (UIView *sub in self.blurView.subviews) {
         if (sub == self.blurView.contentView) continue;
         NSString *cls = NSStringFromClass([sub class]);
         if ([cls containsString:@"VisualEffectSubview"]) {
-            sub.alpha = MAX(0.02, a);
+            sub.alpha = (userAlpha < 0.05) ? MAX(0.02, userAlpha * 2.0) : 1.0;
         }
     }
-    CGFloat sheenScale = MAX(0.15, MIN(1.0, a * 2.5));
-    self.topSheenLayer.colors = @[
-        (id)[UIColor colorWithWhite:1.0 alpha:(dark ? 0.10 : 0.26) * sheenScale].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
-    ];
+
+    // 严格对齐 WeChatStyle-1.6.4 描边与阴影参数:
+    // border: 深色 white 1.0 alpha 0.20 / 浅色 white 1.0 alpha 0.82
+    // shadow: 深色 opacity 0.28 / 浅色 opacity 0.08, radius 7.0, offset (0, 2.0)
     self.borderLayer.strokeColor = dark
-        ? [UIColor colorWithWhite:1.0 alpha:0.22 * sheenScale].CGColor
-        : [UIColor colorWithWhite:1.0 alpha:0.76 * sheenScale].CGColor;
-    self.appliedFrostAlpha = a;
+        ? [UIColor colorWithWhite:1.0 alpha:0.20].CGColor
+        : [UIColor colorWithWhite:1.0 alpha:0.82].CGColor;
+    self.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.layer.shadowOpacity = dark ? 0.28f : 0.08f;
+    self.layer.shadowOffset = CGSizeMake(0.0, 2.0);
+    self.layer.shadowRadius = 7.0;
+
+    self.appliedFrostAlpha = userAlpha;
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -780,23 +785,17 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     self.appliedBounds = self.bounds;
     self.appliedCornerRadius = self.glassCornerRadius;
 
-    CGFloat r = self.glassCornerRadius;
+    CGFloat r = MIN(self.glassCornerRadius, MIN(self.bounds.size.width, self.bounds.size.height) * 0.5);
     self.blurView.frame = self.bounds;
     self.blurView.layer.cornerRadius = r;
     self.tintOverlay.frame = self.blurView.bounds;
-    self.topSheenLayer.frame = self.blurView.bounds;
     self.borderLayer.frame = self.blurView.bounds;
 
-    CGFloat inset = self.borderLayer.lineWidth * 0.5;
-    CGRect rect = CGRectInset(self.blurView.bounds, inset, inset);
-    if (!CGRectIsEmpty(rect)) {
-        self.borderLayer.path = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:r].CGPath;
+    CGRect borderRect = CGRectInset(self.blurView.bounds, 0.25, 0.25);
+    if (!CGRectIsEmpty(borderRect)) {
+        self.borderLayer.path = [UIBezierPath bezierPathWithRoundedRect:borderRect cornerRadius:r].CGPath;
     }
 
-    self.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.layer.shadowOpacity = 0.12;
-    self.layer.shadowOffset = CGSizeMake(0, 6);
-    self.layer.shadowRadius = 16;
     self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:r].CGPath;
 }
 
@@ -1790,11 +1789,13 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 @end
 
-#pragma mark - 1. 微信主页底栏 (参考 WeChatStyle: 透明悬浮磨砂 + 隐藏文字居中放大)
+#pragma mark - 1. 微信主页底栏 (严格对齐 WeChatStyle-1.6.4 悬浮玻璃底栏 + 弹簧选中滑块)
 
 static void (*orig_tabLayoutSubviews)(id, SEL) = NULL;
 static void (*orig_mmTabLayoutSubviews)(id, SEL) = NULL;
 static void (*orig_wcTabLayoutSubviews)(id, SEL) = NULL;
+static void (*orig_tabSetSelectedItem)(id, SEL, id) = NULL;
+static void (*orig_mmTabSetSelectedItem)(id, SEL, id) = NULL;
 static void (*orig_tabBtnLayoutSubviews)(id, SEL) = NULL;
 static void (*orig_mmTabBtnLayoutSubviews)(id, SEL) = NULL;
 
@@ -1956,12 +1957,6 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
             if (!CGAffineTransformEqualToTransform(icon.transform, t)) {
                 icon.transform = t;
             }
-        } else if (gPrefs.masterEnabled) {
-            objc_setAssociatedObject(icon, &kWCLIconScaledByUsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            CGAffineTransform t = CGAffineTransformMakeScale(1.12, 1.12);
-            if (!CGAffineTransformEqualToTransform(icon.transform, t)) {
-                icon.transform = t;
-            }
         } else if ([objc_getAssociatedObject(icon, &kWCLIconScaledByUsKey) boolValue]) {
             icon.transform = CGAffineTransformIdentity;
             objc_setAssociatedObject(icon, &kWCLIconScaledByUsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1969,7 +1964,6 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
         }
     }
 
-    // 图标放大 2.5 倍时确保未读红点与数字角标始终在最上层
     for (UIView *sub in btn.subviews) {
         if (wcl_isBadgeView(sub)) {
             [btn bringSubviewToFront:sub];
@@ -2010,7 +2004,7 @@ static void wcl_setupTabTools(UIView *tabView) {
 static void wcl_collectTabItemsRecursive(UIView *root, int depth, NSMutableArray<UIView *> *mmItems, NSMutableArray<UIView *> *uiBtns) {
     if (!root || depth > 2) return;
     for (UIView *sub in root.subviews) {
-        if (sub.tag == kWCLTabFrostTag || sub.hidden || sub.alpha <= 0.05 || CGRectIsEmpty(sub.frame)) continue;
+        if (sub.tag == kWCLTabFrostTag || sub.tag == kWCLTabSelectPillTag || sub.hidden || sub.alpha <= 0.05 || CGRectIsEmpty(sub.frame)) continue;
         NSString *cls = NSStringFromClass([sub class]);
         if ([cls containsString:@"MMTabBarItemView"] || [cls containsString:@"TabBarItemView"]) {
             [mmItems addObject:sub];
@@ -2031,10 +2025,124 @@ static NSArray<UIView *> *wcl_sortedTabButtons(UIView *tabView) {
     NSMutableArray<UIView *> *uiBtns = [NSMutableArray array];
     wcl_collectTabItemsRecursive(tabView, 0, mmItems, uiBtns);
     NSArray<UIView *> *raw = (mmItems.count >= 2) ? mmItems : ((uiBtns.count >= 2) ? uiBtns : (mmItems.count > 0 ? mmItems : uiBtns));
-    return raw ?: @[];
+    if (raw.count <= 1) return raw ?: @[];
+    return [raw sortedArrayUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        CGFloat ax = [a.superview convertRect:a.frame toView:tabView].origin.x;
+        CGFloat bx = [b.superview convertRect:b.frame toView:tabView].origin.x;
+        if (ax < bx) return NSOrderedAscending;
+        if (ax > bx) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
 }
 
-static void wcl_applyTabFrostedBar(UIView *tabView) {
+static NSInteger wcl_selectedTabIndex(UIView *tabView, NSArray<UIView *> *tabButtons) {
+    if ([tabView isKindOfClass:[UITabBar class]]) {
+        UITabBar *tb = (UITabBar *)tabView;
+        if (tb.selectedItem && tb.items.count > 0) {
+            NSUInteger idx = [tb.items indexOfObject:tb.selectedItem];
+            if (idx != NSNotFound && idx < tabButtons.count) {
+                return (NSInteger)idx;
+            }
+        }
+    }
+    for (NSUInteger i = 0; i < tabButtons.count; i++) {
+        UIView *btn = tabButtons[i];
+        if ([btn isKindOfClass:[UIControl class]] && ((UIControl *)btn).isSelected) {
+            return (NSInteger)i;
+        }
+    }
+    NSNumber *saved = objc_getAssociatedObject(tabView, &kWCLTabSelectedIdxKey);
+    if (saved) {
+        NSInteger idx = [saved integerValue];
+        if (idx >= 0 && idx < (NSInteger)tabButtons.count) return idx;
+    }
+    return 0;
+}
+
+static UIColor *wcl_tabSelectPillColor(void) {
+    // 严格对齐 WeChatStyle-1.6.4 0x1958c: 深色 white 1.0 alpha 0.14 / 浅色 white 0.0 alpha 0.06
+    return [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull trait) {
+        if (trait.userInterfaceStyle == UIUserInterfaceStyleDark) {
+            return [UIColor colorWithWhite:1.0 alpha:0.14];
+        }
+        return [UIColor colorWithWhite:0.0 alpha:0.06];
+    }];
+}
+
+static void wcl_updateTabSelectPill(UIView *tabView, WCDFrostedBarView *frost, NSArray<UIView *> *tabButtons, BOOL animated) {
+    UIView *pill = [tabView viewWithTag:kWCLTabSelectPillTag];
+    if (!gPrefs.masterEnabled || !frost || frost.hidden || tabButtons.count == 0) {
+        if (pill) pill.hidden = YES;
+        return;
+    }
+
+    NSInteger idx = wcl_selectedTabIndex(tabView, tabButtons);
+    if (idx < 0 || idx >= (NSInteger)tabButtons.count) {
+        if (pill) pill.hidden = YES;
+        return;
+    }
+
+    NSNumber *prevIdxNum = objc_getAssociatedObject(tabView, &kWCLTabSelectedIdxKey);
+    BOOL idxChanged = (prevIdxNum != nil && [prevIdxNum integerValue] != idx);
+    objc_setAssociatedObject(tabView, &kWCLTabSelectedIdxKey, @(idx), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    // 对齐 WeChatStyle-1.6.4 (0x19300..0x193a0): 内边距 4.0pt，水平包裹按钮且限制在悬浮玻璃胶囊内
+    CGRect glassFrame = frost.frame;
+    CGRect btnRect = [tabButtons[idx].superview convertRect:tabButtons[idx].frame toView:tabView];
+    CGFloat pad = 4.0;
+    CGFloat innerMinX = CGRectGetMinX(glassFrame) + pad;
+    CGFloat innerMaxX = CGRectGetMaxX(glassFrame) - pad;
+    CGFloat pillH = MAX(24.0, CGRectGetHeight(glassFrame) - pad * 2.0);
+    CGFloat pillY = CGRectGetMinY(glassFrame) + pad;
+
+    CGFloat slotW = (innerMaxX - innerMinX) / (CGFloat)tabButtons.count;
+    CGFloat pillW = MAX(44.0, MIN(slotW, CGRectGetWidth(btnRect) + 16.0));
+    CGFloat pillX = CGRectGetMidX(btnRect) - pillW * 0.5;
+    if (pillX < innerMinX) pillX = innerMinX;
+    if (pillX + pillW > innerMaxX) pillX = innerMaxX - pillW;
+
+    CGRect targetFrame = CGRectMake(pillX, pillY, pillW, pillH);
+    CGFloat cornerR = pillH * 0.5;
+
+    BOOL newlyCreated = NO;
+    if (!pill) {
+        pill = [[UIView alloc] initWithFrame:targetFrame];
+        pill.tag = kWCLTabSelectPillTag;
+        pill.userInteractionEnabled = NO;
+        pill.backgroundColor = wcl_tabSelectPillColor();
+        pill.layer.cornerCurve = kCACornerCurveContinuous;
+        pill.layer.cornerRadius = cornerR;
+        [tabView insertSubview:pill aboveSubview:frost];
+        newlyCreated = YES;
+    }
+    if (pill.hidden) pill.hidden = NO;
+    pill.layer.cornerRadius = cornerR;
+
+    NSUInteger frostIdx = [tabView.subviews indexOfObjectIdenticalTo:frost];
+    NSUInteger pillIdx = [tabView.subviews indexOfObjectIdenticalTo:pill];
+    if (frostIdx != NSNotFound && pillIdx != frostIdx + 1) {
+        [tabView insertSubview:pill aboveSubview:frost];
+    }
+
+    if (!CGRectEqualToRect(pill.frame, targetFrame)) {
+        if (animated && idxChanged && !newlyCreated) {
+            // 严格对齐 WeChatStyle-1.6.4 (0x1940c..0x19418): duration=0.25, damping=0.82, velocity=0.4
+            [UIView animateWithDuration:0.25
+                                  delay:0.0
+                 usingSpringWithDamping:0.82
+                  initialSpringVelocity:0.4
+                                options:(UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction)
+                             animations:^{
+                                 pill.frame = targetFrame;
+                             }
+                             completion:nil];
+        } else {
+            pill.frame = targetFrame;
+        }
+    }
+}
+
+static void wcl_applyTabFrostedBar(UIView *tabView, BOOL animatedSelection) {
     if (!tabView || CGRectIsEmpty(tabView.bounds)) return;
     wcl_setupTabTools(tabView);
 
@@ -2085,7 +2193,7 @@ static void wcl_applyTabFrostedBar(UIView *tabView) {
     }
 
     for (UIView *sub in tabView.subviews) {
-        if (sub.tag == kWCLTabFrostTag) continue;
+        if (sub.tag == kWCLTabFrostTag || sub.tag == kWCLTabSelectPillTag) continue;
         if (wcl_viewIsOrContainsTabItem(sub)) continue;
         NSString *cls = NSStringFromClass([sub class]);
         if ([cls containsString:@"BarBackground"] || [cls containsString:@"Backdrop"] ||
@@ -2106,6 +2214,8 @@ static void wcl_applyTabFrostedBar(UIView *tabView) {
     WCDFrostedBarView *frost = (WCDFrostedBarView *)[tabView viewWithTag:kWCLTabFrostTag];
     if (!on) {
         if (frost && !frost.hidden) frost.hidden = YES;
+        UIView *pill = [tabView viewWithTag:kWCLTabSelectPillTag];
+        if (pill && !pill.hidden) pill.hidden = YES;
     } else {
         if (!frost) {
             frost = [[WCDFrostedBarView alloc] initWithFrame:tabView.bounds];
@@ -2114,16 +2224,18 @@ static void wcl_applyTabFrostedBar(UIView *tabView) {
         }
         if (frost.hidden) frost.hidden = NO;
 
-        CGFloat barH = 64.0;
-        CGFloat y = -1.0;
+        // 严格对齐 WeChatStyle-1.6.4 (0x18b7c..0x18b84): 左右边距 16pt, 顶部偏移 -2pt, 高度 56pt, 圆角 28pt
+        CGFloat barH = 56.0;
+        CGFloat y = -2.0;
         if (!CGRectIsNull(itemUnion) && CGRectGetHeight(itemUnion) >= 34.0 && CGRectGetHeight(itemUnion) <= 72.0) {
+            barH = MAX(52.0, MIN(60.0, CGRectGetHeight(itemUnion) + 8.0));
             y = CGRectGetMidY(itemUnion) - barH * 0.5;
         } else {
             CGFloat contentH = MAX(49.0, tabView.bounds.size.height - tabView.safeAreaInsets.bottom);
             y = (contentH - barH) * 0.5;
         }
-        CGRect targetFrame = CGRectMake(14.0, y, MAX(0.0, tabView.bounds.size.width - 28.0), barH);
-        CGFloat radius = barH * 0.5;
+        CGRect targetFrame = CGRectMake(16.0, y, MAX(0.0, tabView.bounds.size.width - 32.0), barH);
+        CGFloat radius = MIN(28.0, barH * 0.5);
         if (!CGRectEqualToRect(frost.frame, targetFrame) || fabs(frost.glassCornerRadius - radius) > 0.1) {
             frost.frame = targetFrame;
             frost.glassCornerRadius = radius;
@@ -2132,6 +2244,7 @@ static void wcl_applyTabFrostedBar(UIView *tabView) {
             [frost updateFrostAppearance];
         }
         if (tabView.subviews.firstObject != frost) [tabView sendSubviewToBack:frost];
+        wcl_updateTabSelectPill(tabView, frost, tabButtons, animatedSelection);
     }
 
     for (UIView *btn in tabButtons) {
@@ -2139,54 +2252,11 @@ static void wcl_applyTabFrostedBar(UIView *tabView) {
     }
 }
 
-// 透明底栏备用实现：仅供需要纯透明模式时使用；当前主效果使用悬浮磨砂玻璃底栏。
-static void __attribute__((unused)) wcl_applyTabTransparentBar(UIView *tabView) {
-    if (!tabView || CGRectIsEmpty(tabView.bounds)) return;
-    BOOL on = gPrefs.masterEnabled;
-    wcl_setBgClearedByUs(tabView, on);
-    tabView.opaque = !on;
-    if ([tabView isKindOfClass:[UITabBar class]]) {
-        UITabBar *tb = (UITabBar *)tabView;
-        tb.translucent = YES;
-        if (on) {
-            tb.backgroundColor = [UIColor clearColor];
-            tb.backgroundImage = wcl_clearImage();
-            tb.shadowImage = wcl_clearImage();
-            if (@available(iOS 13.0, *)) {
-                UITabBarAppearance *appearance = [[UITabBarAppearance alloc] init];
-                [appearance configureWithTransparentBackground];
-                appearance.backgroundColor = [UIColor clearColor];
-                appearance.shadowColor = [UIColor clearColor];
-                tb.standardAppearance = appearance;
-                if (@available(iOS 15.0, *)) tb.scrollEdgeAppearance = appearance;
-            }
-        }
-    }
-    UIView *parent = tabView.superview;
-    for (int level = 0; on && parent && level < 2; level++, parent = parent.superview) {
-        if (CGRectGetHeight(parent.bounds) <= 110.0) {
-            wcl_setBgClearedByUs(parent, YES);
-            parent.opaque = NO;
-        }
-    }
-    for (UIView *sub in tabView.subviews) {
-        if (sub.tag == kWCLTabFrostTag) { sub.hidden = YES; continue; }
-        NSString *cls = NSStringFromClass([sub class]);
-        BOOL backgroundOnly = [cls containsString:@"BarBackground"] ||
-                              [cls containsString:@"Backdrop"] ||
-                              [cls containsString:@"VisualEffect"] ||
-                              [cls containsString:@"Background"] ||
-                              [cls containsString:@"Separator"] ||
-                              [cls containsString:@"Shadow"];
-        if (backgroundOnly) wcl_setViewHiddenByUs(sub, on);
-    }
-}
-
 static void wcl_tabLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_tabLayoutSubviews) orig_tabLayoutSubviews(self, _cmd);
     if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    wcl_applyTabFrostedBar(self);
+    wcl_applyTabFrostedBar(self, NO);
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
@@ -2194,7 +2264,7 @@ static void wcl_mmTabLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_mmTabLayoutSubviews) orig_mmTabLayoutSubviews(self, _cmd);
     if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    wcl_applyTabFrostedBar(self);
+    wcl_applyTabFrostedBar(self, NO);
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
@@ -2202,7 +2272,23 @@ static void wcl_wcTabLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_wcTabLayoutSubviews) orig_wcTabLayoutSubviews(self, _cmd);
     if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    wcl_applyTabFrostedBar(self);
+    wcl_applyTabFrostedBar(self, NO);
+    objc_setAssociatedObject(self, &kWCLTabBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void wcl_tabSetSelectedItem(UIView *self, SEL _cmd, id item) {
+    if (orig_tabSetSelectedItem) orig_tabSetSelectedItem(self, _cmd, item);
+    if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
+    objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    wcl_applyTabFrostedBar(self, YES);
+    objc_setAssociatedObject(self, &kWCLTabBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void wcl_mmTabSetSelectedItem(UIView *self, SEL _cmd, id item) {
+    if (orig_mmTabSetSelectedItem) orig_mmTabSetSelectedItem(self, _cmd, item);
+    if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
+    objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    wcl_applyTabFrostedBar(self, YES);
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
@@ -4218,11 +4304,15 @@ __attribute__((constructor))
 static void wcl_initHooks(void) {
     wcl_loadPrefs();
 
-    // 1. 微信主页底栏：透明悬浮磨砂胶囊 + 隐藏底栏文字居中放大（无选中阴影）
+    // 1. 微信主页底栏：严格对齐 WeChatStyle-1.6.4 悬浮玻璃底栏 + 弹簧选中滑块
     wcl_hookVoidNoArgMethod("UITabBar", @selector(layoutSubviews), (IMP)wcl_tabLayoutSubviews, (IMP *)&orig_tabLayoutSubviews);
+    wcl_hookVoidObjMethod("UITabBar", @selector(setSelectedItem:), (IMP)wcl_tabSetSelectedItem, (IMP *)&orig_tabSetSelectedItem);
     Class mmTabCls = NSClassFromString(@"MMTabBar");
     if (mmTabCls && wcl_classDefinesOwnMethod(mmTabCls, @selector(layoutSubviews))) {
         wcl_hookVoidNoArgMethod("MMTabBar", @selector(layoutSubviews), (IMP)wcl_mmTabLayoutSubviews, (IMP *)&orig_mmTabLayoutSubviews);
+    }
+    if (mmTabCls && wcl_classDefinesOwnMethod(mmTabCls, @selector(setSelectedItem:))) {
+        wcl_hookVoidObjMethod("MMTabBar", @selector(setSelectedItem:), (IMP)wcl_mmTabSetSelectedItem, (IMP *)&orig_mmTabSetSelectedItem);
     }
     if (!mmTabCls && NSClassFromString(@"WCTabBarView")) {
         wcl_hookVoidNoArgMethod("WCTabBarView", @selector(layoutSubviews), (IMP)wcl_wcTabLayoutSubviews, (IMP *)&orig_wcTabLayoutSubviews);
