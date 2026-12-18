@@ -5,6 +5,8 @@
 #import <math.h>
 #import <stdlib.h>
 
+// LiquidGlass 3.1 — 保留 3.0 设置键与功能布局，增强输入控件状态恢复及网格缓存线程安全。
+
 #pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
 typedef struct {
@@ -23,7 +25,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleKind) {
     WCLBubbleKindPay
 };
 
-#pragma mark - Preference Keys (液态玻璃 3.0)
+#pragma mark - Preference Keys (液态玻璃 3.1)
 
 // 界面总开关 & 液态玻璃核心参数 (IMG_0595)
 static NSString *const kWCLMasterEnabledKey       = @"WCL2_Master_Enabled";
@@ -562,7 +564,8 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{ cache = [NSMutableDictionary dictionary]; });
 
-    id existing = cache[cacheKey];
+    id existing = nil;
+    @synchronized (cache) { existing = cache[cacheKey]; }
     if (existing) return existing;
 
     // 边缘高密度非均匀采样：四周圆角玻璃棱边各布置 5 圈密集控制点，弯折顺滑清晰
@@ -676,8 +679,12 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     free(faces);
 
     if (mesh) {
-        if (cache.count > 64) [cache removeAllObjects];
-        cache[cacheKey] = mesh;
+        @synchronized (cache) {
+            id raced = cache[cacheKey];
+            if (raced) return raced;
+            if (cache.count > 64) [cache removeAllObjects];
+            cache[cacheKey] = mesh;
+        }
     }
     return mesh;
 }
@@ -1659,7 +1666,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 @end
 
-// --- Main Page: 液态玻璃 3.0 ---
+// --- Main Page: 液态玻璃 3.1 ---
 @interface WCLGlassSettingsViewController : WCLSettingsBaseVC
 @end
 
@@ -1683,7 +1690,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
     UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 4, header.bounds.size.width - 32, 42)];
     titleLbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    titleLbl.text = @"液态玻璃 3.0";
+    titleLbl.text = @"液态玻璃 3.1";
     titleLbl.textAlignment = NSTextAlignmentCenter;
     titleLbl.font = [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold];
     [header addSubview:titleLbl];
@@ -1704,7 +1711,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 - (void)wcl_resetTapped {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"恢复默认参数"
-                                                                   message:@"将恢复为「液态玻璃 3.0」默认配色与滑块数值。"
+                                                                   message:@"将恢复为「液态玻璃 3.1」默认配色与滑块数值。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"重置" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
@@ -3171,6 +3178,43 @@ static void wcl_clearKnownInputBgIvars(UIView *barView, BOOL clearBg) {
 }
 
 static char kWCLInputOrigEffectKey;
+// 3.1: 保存输入控件被插件修改前的视觉状态，避免关闭开关后残留透明/无边框状态。
+static char kWCLInputOrigOpaqueKey;
+static char kWCLInputOrigClipsKey;
+static char kWCLInputOrigBorderWidthKey;
+static char kWCLInputOrigBorderColorKey;
+static char kWCLInputOrigSetterBgKey;
+
+static void wcl_setInputVisualState(UIView *view, BOOL modified) {
+    if (!view) return;
+    NSNumber *savedOpaque = objc_getAssociatedObject(view, &kWCLInputOrigOpaqueKey);
+    NSNumber *savedClips = objc_getAssociatedObject(view, &kWCLInputOrigClipsKey);
+    NSNumber *savedBorderWidth = objc_getAssociatedObject(view, &kWCLInputOrigBorderWidthKey);
+    id savedBorderColor = objc_getAssociatedObject(view, &kWCLInputOrigBorderColorKey);
+
+    if (modified) {
+        if (!savedOpaque) objc_setAssociatedObject(view, &kWCLInputOrigOpaqueKey, @(view.opaque), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!savedClips) objc_setAssociatedObject(view, &kWCLInputOrigClipsKey, @(view.clipsToBounds), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!savedBorderWidth) objc_setAssociatedObject(view, &kWCLInputOrigBorderWidthKey, @(view.layer.borderWidth), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!savedBorderColor && view.layer.borderColor) {
+            UIColor *color = [UIColor colorWithCGColor:view.layer.borderColor];
+            objc_setAssociatedObject(view, &kWCLInputOrigBorderColorKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        view.opaque = NO;
+        view.clipsToBounds = NO;
+        view.layer.borderWidth = 0.0;
+    } else {
+        if (savedOpaque) view.opaque = savedOpaque.boolValue;
+        if (savedClips) view.clipsToBounds = savedClips.boolValue;
+        if (savedBorderWidth) view.layer.borderWidth = savedBorderWidth.doubleValue;
+        if (savedBorderColor) view.layer.borderColor = [savedBorderColor CGColor];
+        else if (savedBorderWidth) view.layer.borderColor = nil;
+        objc_setAssociatedObject(view, &kWCLInputOrigOpaqueKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(view, &kWCLInputOrigClipsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(view, &kWCLInputOrigBorderWidthKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(view, &kWCLInputOrigBorderColorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
 
 static void wcl_clearInputBgRecursive(UIView *container, UIView *rootBar, int depth, BOOL clearBg) {
     if (!container || depth > 6) return;
@@ -3314,9 +3358,8 @@ static void wcl_processChatInputBar(UIView *barView) {
 
     if (CGRectGetHeight(barView.bounds) < screenH * 0.75) {
         wcl_setBgClearedByUs(barView, clearBg);
-        barView.opaque = !clearBg;
-        barView.clipsToBounds = NO;
         wcl_clearLayersInView(barView, CGRectGetWidth(barView.bounds), 40.0, NO, clearBg);
+        wcl_setInputVisualState(barView, clearBg || btnsGlass);
     }
 
     UIView *sup = barView.superview;
@@ -3325,9 +3368,8 @@ static void wcl_processChatInputBar(UIView *barView) {
         wcl_setViewHiddenByUs(sup, NO);
         if (CGRectGetWidth(sup.bounds) >= CGRectGetWidth(barView.bounds) * 0.55) {
             wcl_setBgClearedByUs(sup, clearBg);
-            sup.opaque = !clearBg;
-            sup.clipsToBounds = NO;
             wcl_clearLayersInView(sup, CGRectGetWidth(sup.bounds), 48.0, NO, clearBg);
+            wcl_setInputVisualState(sup, clearBg || btnsGlass);
         }
     }
 
@@ -3367,13 +3409,30 @@ static void wcl_inputToolLayoutSubviews(UIView *self, SEL _cmd) {
 static void (*orig_inputBarSetBg)(id, SEL, id) = NULL;
 static void (*orig_inputToolSetBg)(id, SEL, id) = NULL;
 
+static UIColor *wcl_inputBackgroundForSetter(UIView *view, UIColor *incoming) {
+    BOOL shouldClear = (gPrefs.masterEnabled && gPrefs.inputHideBg);
+    id saved = objc_getAssociatedObject(view, &kWCLInputOrigSetterBgKey);
+    if (shouldClear) {
+        // 第一次拦截非透明背景时保存微信传入值；后续布局重复设置透明色不会覆盖原值。
+        if (!saved && incoming && ![incoming isEqual:[UIColor clearColor]]) {
+            objc_setAssociatedObject(view, &kWCLInputOrigSetterBgKey, incoming, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return [UIColor clearColor];
+    }
+    if (saved) {
+        objc_setAssociatedObject(view, &kWCLInputOrigSetterBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return (UIColor *)saved;
+    }
+    return incoming;
+}
+
 static void wcl_inputBarSetBg(UIView *self, SEL _cmd, UIColor *color) {
-    UIColor *c = (gPrefs.masterEnabled && gPrefs.inputHideBg) ? [UIColor clearColor] : color;
+    UIColor *c = wcl_inputBackgroundForSetter(self, color);
     if (orig_inputBarSetBg) orig_inputBarSetBg(self, _cmd, c);
 }
 
 static void wcl_inputToolSetBg(UIView *self, SEL _cmd, UIColor *color) {
-    UIColor *c = (gPrefs.masterEnabled && gPrefs.inputHideBg) ? [UIColor clearColor] : color;
+    UIColor *c = wcl_inputBackgroundForSetter(self, color);
     if (orig_inputToolSetBg) orig_inputToolSetBg(self, _cmd, c);
 }
 
@@ -3400,9 +3459,11 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
         }
     }
 
-    self.backgroundColor = [UIColor clearColor];
-    self.opaque = NO;
-    self.layer.backgroundColor = [UIColor clearColor].CGColor;
+    // 3.1: 只在功能启用时透明化；关闭时通过关联对象恢复原始状态。
+    BOOL inputModified = (clearBg || enabled);
+    wcl_setBgClearedByUs(self, inputModified);
+    wcl_clearLayersInView(self, CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds), NO, inputModified);
+    wcl_setInputVisualState(self, inputModified);
 
     WCLLiquidCapsuleView *glass = (WCLLiquidCapsuleView *)[self viewWithTag:kWCLInputGlassTag];
 
@@ -3410,10 +3471,10 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
         if (sub.tag == kWCLInputGlassTag) continue;
         if ([sub isKindOfClass:[UITextView class]] || [sub isKindOfClass:[UITextField class]]) {
             wcl_setViewHiddenByUs(sub, NO);
-            wcl_setBgClearedByUs(sub, enabled || clearBg);
-            sub.backgroundColor = [UIColor clearColor];
-            sub.opaque = NO;
-            sub.layer.backgroundColor = [UIColor clearColor].CGColor;
+            BOOL clearTextControl = (enabled || clearBg);
+            wcl_setBgClearedByUs(sub, clearTextControl);
+            wcl_clearLayersInView(sub, CGRectGetWidth(sub.bounds), CGRectGetHeight(sub.bounds), NO, clearTextControl);
+            wcl_setInputVisualState(sub, clearTextControl);
             continue;
         }
         if ([sub isKindOfClass:[UILabel class]] || [sub isKindOfClass:[UIControl class]]) continue;
@@ -3423,25 +3484,29 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
         if ([sub isKindOfClass:[UIImageView class]] && sub.subviews.count == 0) {
             wcl_setViewHiddenByUs(sub, enabled || clearBg);
         } else {
-            wcl_setBgClearedByUs(sub, enabled || clearBg);
+            BOOL clearChild = (enabled || clearBg);
+            wcl_setBgClearedByUs(sub, clearChild);
+            wcl_clearLayersInView(sub, CGRectGetWidth(sub.bounds), CGRectGetHeight(sub.bounds), NO, clearChild);
         }
     }
 
     if (!enabled || self.hidden || CGRectGetHeight(self.bounds) < 20.0) {
         if (glass && !glass.hidden) glass.hidden = YES;
         wcl_setBgClearedByUs(self, clearBg);
+        wcl_clearLayersInView(self, CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds), NO, clearBg);
+        wcl_setInputVisualState(self, clearBg);
         return;
     }
 
     wcl_setBgClearedByUs(self, YES);
-    if (self.layer.borderWidth > 0.0) self.layer.borderWidth = 0.0;
-    self.clipsToBounds = NO;
+    wcl_clearLayersInView(self, CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds), NO, YES);
+    wcl_setInputVisualState(self, YES);
 
     UIView *parent = self.superview;
     if (parent && CGRectGetHeight(parent.bounds) <= 130.0 && CGRectGetWidth(parent.bounds) <= CGRectGetWidth(self.bounds) + 40.0) {
         wcl_setBgClearedByUs(parent, clearBg);
-        parent.clipsToBounds = NO;
-        if (parent.layer.borderWidth > 0.0) parent.layer.borderWidth = 0.0;
+        wcl_clearLayersInView(parent, CGRectGetWidth(parent.bounds), CGRectGetHeight(parent.bounds), NO, clearBg);
+        wcl_setInputVisualState(parent, clearBg || enabled);
     }
 
     if (!glass) {
@@ -4216,7 +4281,7 @@ static void wcl_reloadTableData(id self, SEL _cmd) {
             [cellCls respondsToSelector:cellSel] &&
             [tableMgr respondsToSelector:insertSecSel]) {
             id section = ((id (*)(id, SEL))objc_msgSend)(secCls, secSel);
-            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.0");
+            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.1");
             if (section && cell && [section respondsToSelector:addCellSel]) {
                 objc_setAssociatedObject(section, &kWCLSectionTagKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 ((void (*)(id, SEL, id))objc_msgSend)(section, addCellSel, cell);
