@@ -2187,4 +2187,57 @@ static void wcl_initHooks(void) {
 
     Class tabBtnCls = NSClassFromString(@"UITabBarButton");
     Class mmTabBtnCls = NSClassFromString(@"MMTabBarItemView");
-    if
+    if (tabBtnCls) {
+        wcl_hookVoidNoArgMethod("UITabBarButton", @selector(layoutSubviews), (IMP)wcl_tabBtnLayoutSubviews, (IMP *)&orig_tabBtnLayoutSubviews);
+    }
+    if (mmTabBtnCls && (!tabBtnCls || class_getInstanceMethod(mmTabBtnCls, @selector(layoutSubviews)) != class_getInstanceMethod(tabBtnCls, @selector(layoutSubviews)))) {
+        wcl_hookVoidNoArgMethod("MMTabBarItemView", @selector(layoutSubviews), (IMP)wcl_mmTabBtnLayoutSubviews, (IMP *)&orig_mmTabBtnLayoutSubviews);
+    }
+
+    // 2. 聊天窗口底栏透明化与液态胶囊
+    Class barCls = NSClassFromString(@"InputToolViewBar");
+    Class toolCls = NSClassFromString(@"MMInputToolView");
+    if (barCls) {
+        wcl_hookVoidNoArgMethod("InputToolViewBar", @selector(layoutSubviews), (IMP)wcl_inputBarLayoutSubviews, (IMP *)&orig_inputBarLayout);
+    }
+    if (toolCls && (!barCls || class_getInstanceMethod(toolCls, @selector(layoutSubviews)) != class_getInstanceMethod(barCls, @selector(layoutSubviews)))) {
+        wcl_hookVoidNoArgMethod("MMInputToolView", @selector(layoutSubviews), (IMP)wcl_inputToolLayoutSubviews, (IMP *)&orig_inputToolLayout);
+    }
+    wcl_hookVoidNoArgMethod("MMGrowTextView", @selector(layoutSubviews), (IMP)wcl_growLayoutSubviews, (IMP *)&orig_growLayout);
+
+    // 3. 聊天气泡、红包与转账液态胶囊
+    Class msgCls = NSClassFromString(@"CommonMessageCellView");
+    Class txtCls = NSClassFromString(@"TextMessageCellView");
+    SEL layoutContentSel = NSSelectorFromString(@"layoutContentView");
+    wcl_hookVoidNoArgMethod("CommonMessageCellView", @selector(layoutSubviews), (IMP)wcl_msgLayoutSubviews, (IMP *)&orig_msgLayoutSubviews);
+    wcl_hookVoidNoArgMethod("CommonMessageCellView", layoutContentSel, (IMP)wcl_msgLayoutContent, (IMP *)&orig_msgLayoutContent);
+    wcl_hookVoidNoArgMethod("CommonMessageCellView", NSSelectorFromString(@"updateStatus"), (IMP)wcl_msgUpdateStatus, (IMP *)&orig_msgUpdateStatus);
+    if (msgCls && txtCls && class_getInstanceMethod(txtCls, layoutContentSel) != class_getInstanceMethod(msgCls, layoutContentSel)) {
+        wcl_hookVoidNoArgMethod("TextMessageCellView", layoutContentSel, (IMP)wcl_textLayoutContent, (IMP *)&orig_textLayoutContent);
+    }
+
+    Class payC2CCls = NSClassFromString(@"WCPayC2CMessageCellView");
+    if (payC2CCls && msgCls) {
+        if (class_getInstanceMethod(payC2CCls, @selector(layoutSubviews)) != class_getInstanceMethod(msgCls, @selector(layoutSubviews))) {
+            wcl_hookVoidNoArgMethod("WCPayC2CMessageCellView", @selector(layoutSubviews), (IMP)wcl_payC2CLayoutSubviews, (IMP *)&orig_payC2CLayoutSubviews);
+        }
+        if (class_getInstanceMethod(payC2CCls, layoutContentSel) != class_getInstanceMethod(msgCls, layoutContentSel)) {
+            wcl_hookVoidNoArgMethod("WCPayC2CMessageCellView", layoutContentSel, (IMP)wcl_payC2CLayoutContent, (IMP *)&orig_payC2CLayoutContent);
+        }
+    }
+    Class transferCls = NSClassFromString(@"WCPayTransferMessageCellView");
+    if (transferCls && msgCls && class_getInstanceMethod(transferCls, layoutContentSel) != class_getInstanceMethod(msgCls, layoutContentSel)) {
+        wcl_hookVoidNoArgMethod("WCPayTransferMessageCellView", layoutContentSel, (IMP)wcl_transferLayoutContent, (IMP *)&orig_transferLayoutContent);
+    }
+    Class hongbaoCls = NSClassFromString(@"WCRedEnvelopMessageCellView");
+    if (hongbaoCls && msgCls && class_getInstanceMethod(hongbaoCls, layoutContentSel) != class_getInstanceMethod(msgCls, layoutContentSel)) {
+        wcl_hookVoidNoArgMethod("WCRedEnvelopMessageCellView", layoutContentSel, (IMP)wcl_hongbaoLayoutContent, (IMP *)&orig_hongbaoLayoutContent);
+    }
+
+    // 4. 微信原生设置页入口
+    Class settingCls = NSClassFromString(@"NewSettingViewController");
+    if (settingCls) {
+        class_addMethod(settingCls, @selector(wcl_openSettingsFromWeChat), (IMP)wcl_openSettingsFromWeChat, "v@:");
+        wcl_hookVoidNoArgMethod("NewSettingViewController", NSSelectorFromString(@"reloadTableData"), (IMP)wcl_reloadTableData, (IMP *)&orig_reloadTableData);
+    }
+}
