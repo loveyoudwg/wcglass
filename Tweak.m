@@ -2422,7 +2422,7 @@ static void wcl_clearKnownInputBgIvars(UIView *barView, BOOL clearBg) {
 }
 
 static void wcl_clearInputBgRecursive(UIView *container, UIView *rootBar, int depth, BOOL clearBg) {
-    if (!container || depth > 3) return;
+    if (!container || depth > 6) return;
     CGFloat rootW = CGRectGetWidth(rootBar.bounds);
     if (rootW <= 0) return;
 
@@ -2434,8 +2434,15 @@ static void wcl_clearInputBgRecursive(UIView *container, UIView *rootBar, int de
         if (CGRectGetHeight(rectInRoot) > 170.0) continue;
 
         NSString *cls = NSStringFromClass([sub class]);
-        BOOL isInputCtrl = ([cls containsString:@"GrowText"] || [cls containsString:@"TextView"] || [sub isKindOfClass:[UITextView class]]);
-        if (isInputCtrl || [sub isKindOfClass:[UIButton class]]) continue;
+        BOOL isInputCtrl = ([cls containsString:@"GrowText"] || [cls containsString:@"TextView"] ||
+                            [sub isKindOfClass:[UITextView class]] || [sub isKindOfClass:[UITextField class]]);
+        if (isInputCtrl) {
+            wcl_setBgClearedByUs(sub, clearBg);
+            sub.opaque = !clearBg;
+            wcl_clearLayersInView(sub, rootW, 40.0, NO, clearBg);
+            continue;
+        }
+        if ([sub isKindOfClass:[UIButton class]]) continue;
 
         BOOL hasInteractive = wcl_containsInteractiveOrInput(sub);
         BOOL isFullWidth = (CGRectGetWidth(rectInRoot) >= rootW - 24.0);
@@ -3077,14 +3084,12 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     }
 
     if (bgImg) {
-        if (bgImg.subviews.count == 0 && !isPay) {
-            if (bgImg.alpha != 0.0) bgImg.alpha = 0.0;
-        } else {
-            if (bgImg.alpha != 1.0) bgImg.alpha = 1.0;
-            wcl_setImageClearedByUs(bgImg, YES);
-            wcl_setBgClearedByUs(bgImg, YES);
-            wcl_clearLayersInView(bgImg, CGRectGetWidth(bgImg.bounds), CGRectGetHeight(bgImg.bounds), NO, YES);
-        }
+        // 原生气泡背景必须彻底让位给玻璃层；不再仅对“无子视图”的图片设 alpha。
+        // 清空图片、背景色及自绘 layer，文字/按钮仍由 cell 自己绘制。
+        wcl_setImageClearedByUs(bgImg, YES);
+        wcl_setBgClearedByUs(bgImg, YES);
+        wcl_clearLayersInView(bgImg, CGRectGetWidth(bgImg.bounds), CGRectGetHeight(bgImg.bounds), NO, YES);
+        if (bgImg.alpha != 0.0) bgImg.alpha = 0.0;
     }
 
     if (isPay) {
@@ -3104,11 +3109,8 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
         glass.tag = kWCLBubbleGlassTag;
         glass.capsuleMode = YES;
         glass.enableShadow = YES;
-        if (!isPay && bgImg && bgImg.superview == container) {
-            [container insertSubview:glass belowSubview:bgImg];
-        } else {
-            [container insertSubview:glass atIndex:0];
-        }
+        // 原生气泡图已清空；玻璃视图作为实际气泡背景插入最底层。
+        [container insertSubview:glass atIndex:0];
     }
     if (glass.hidden) glass.hidden = NO;
 
@@ -3132,7 +3134,7 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
         glass.frame = target;
         [glass setNeedsLayout];
     }
-    if (isPay && container.subviews.firstObject != glass) {
+    if (container.subviews.firstObject != glass) {
         [container sendSubviewToBack:glass];
     }
 }
@@ -3337,20 +3339,8 @@ __attribute__((constructor))
 static void wcl_initHooks(void) {
     wcl_loadPrefs();
 
-    // 1. 微信主页底栏（WeChatStyle 透明悬浮磨砂 + 隐藏底栏文字与图标居中放大）
-    wcl_hookVoidNoArgMethod("UITabBar", @selector(layoutSubviews), (IMP)wcl_tabLayoutSubviews, (IMP *)&orig_tabLayoutSubviews);
-    Class mmTabCls = NSClassFromString(@"MMTabBar");
-    if (mmTabCls && wcl_classDefinesOwnMethod(mmTabCls, @selector(layoutSubviews))) {
-        wcl_hookVoidNoArgMethod("MMTabBar", @selector(layoutSubviews), (IMP)wcl_mmTabLayoutSubviews, (IMP *)&orig_mmTabLayoutSubviews);
-    }
-    Class tabBtnCls = NSClassFromString(@"UITabBarButton");
-    if (tabBtnCls) {
-        wcl_hookVoidNoArgMethod("UITabBarButton", @selector(layoutSubviews), (IMP)wcl_tabBtnLayoutSubviews, (IMP *)&orig_tabBtnLayoutSubviews);
-    }
-    Class mmTabBtnCls = NSClassFromString(@"MMTabBarItemView");
-    if (mmTabBtnCls && wcl_classDefinesOwnMethod(mmTabBtnCls, @selector(layoutSubviews))) {
-        wcl_hookVoidNoArgMethod("MMTabBarItemView", @selector(layoutSubviews), (IMP)wcl_mmTabBtnLayoutSubviews, (IMP *)&orig_mmTabBtnLayoutSubviews);
-    }
+    // 1. 微信主页底栏：按要求完全保留微信原生样式，不安装任何底栏/图标 Hook。
+    // 不隐藏原生背景、不改变文字、不缩放或移动图标，也不插入悬浮磨砂层。
 
     // 2. 主页 Tab 控制器（全局背景 + 顶栏渐变）
     Class mainVC = NSClassFromString(@"NewMainFrameViewController");
