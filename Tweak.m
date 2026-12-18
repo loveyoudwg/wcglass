@@ -281,7 +281,7 @@ static void wcl_loadPrefs(void) {
 
     gPrefs.globalBgEnabled    = wcl_udBool(ud, kWCLGlobalBgEnabledKey, NO);
     gPrefs.navHideBg          = wcl_udBool(ud, kWCLNavHideBgKey, YES);
-    gPrefs.navGradient        = wcl_udBool(ud, kWCLNavGradientKey, YES);
+    gPrefs.navGradient        = wcl_udBool(ud, kWCLNavGradientKey, NO);
     gPrefs.navGlassify        = wcl_udBool(ud, kWCLNavGlassifyKey, YES);
     gPrefs.searchHideBg       = wcl_udBool(ud, kWCLSearchHideBgKey, YES);
     gPrefs.meshEnabled        = wcl_udBool(ud, kWCLMeshEnabledKey, NO);
@@ -1763,7 +1763,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
     }
     if (indexPath.row == 0) return [self switchCellWithTitle:@"隐藏底栏文字" on:gPrefs.tabHideLabels key:kWCLTabHideLabelsKey];
     if (indexPath.row == 1) {
-        return [[WCLSliderCell alloc] initWithTitle:@"图标放大" min:1.0 max:3.0 value:(float)gPrefs.tabIconScale format:@"%.2fx" onChange:^(float val) {
+        return [[WCLSliderCell alloc] initWithTitle:@"图标放大" min:1.0 max:3.5 value:(float)gPrefs.tabIconScale format:@"%.2fx" onChange:^(float val) {
             [[NSUserDefaults standardUserDefaults] setDouble:val forKey:kWCLTabIconScaleKey];
             wcl_notifyChanged();
         }];
@@ -1884,18 +1884,29 @@ static UIView *wcl_findOwnerTabView(UIView *btn) {
     return nil;
 }
 
+static void wcl_collectTabBtnSubviews(UIView *root, int depth, NSMutableArray<UIView *> *outViews) {
+    if (!root || depth > 4) return;
+    for (UIView *sub in root.subviews) {
+        [outViews addObject:sub];
+        if (!wcl_isBadgeView(sub) && ![sub isKindOfClass:[UILabel class]] && sub.subviews.count > 0) {
+            wcl_collectTabBtnSubviews(sub, depth + 1, outViews);
+        }
+    }
+}
+
 static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
     if (!btn || CGRectIsEmpty(btn.bounds)) return;
     if ([objc_getAssociatedObject(btn, &kWCLTabBtnBusyKey) boolValue]) return;
     objc_setAssociatedObject(btn, &kWCLTabBtnBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     BOOL hideLabels = (gPrefs.masterEnabled && gPrefs.tabHideLabels);
-    CGFloat iconScale = MAX(1.0, MIN(3.0, gPrefs.tabIconScale));
+    CGFloat iconScale = MAX(1.0, MIN(3.5, gPrefs.tabIconScale));
     UIView *tabView = ownerTab ?: wcl_findOwnerTabView(btn);
 
-    CGFloat targetX = CGRectGetMidX(btn.bounds);
-    CGFloat targetY = CGRectGetMidY(btn.bounds);
-    if (tabView) {
+    CGPoint targetInTab = CGPointZero;
+    BOOL hasTabCoord = NO;
+    if (tabView && btn.superview) {
+        CGRect btnInTab = [btn.superview convertRect:btn.frame toView:tabView];
         UIView *frost = [tabView viewWithTag:kWCLTabFrostTag];
         CGFloat refMidY;
         if (frost && !frost.hidden && !CGRectIsEmpty(frost.frame)) {
@@ -1904,20 +1915,12 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
             CGFloat contentH = MAX(49.0, tabView.bounds.size.height - tabView.safeAreaInsets.bottom);
             refMidY = contentH * 0.5;
         }
-        CGPoint converted = [tabView convertPoint:CGPointMake(CGRectGetMidX([btn.superview convertRect:btn.frame toView:tabView]), refMidY) toView:btn];
-        targetX = converted.x;
-        targetY = converted.y;
+        targetInTab = CGPointMake(CGRectGetMidX(btnInTab), refMidY);
+        hasTabCoord = YES;
     }
 
     NSMutableArray<UIView *> *toCheck = [NSMutableArray array];
-    for (UIView *sub in btn.subviews) {
-        [toCheck addObject:sub];
-        if (!wcl_isBadgeView(sub) && ![sub isKindOfClass:[UILabel class]] && ![sub isKindOfClass:[UIImageView class]]) {
-            for (UIView *child in sub.subviews) {
-                [toCheck addObject:child];
-            }
-        }
-    }
+    wcl_collectTabBtnSubviews(btn, 0, toCheck);
 
     NSMutableArray<UIView *> *priorityIcons = [NSMutableArray array];
     NSMutableArray<UIView *> *fallbackIcons = [NSMutableArray array];
@@ -1938,7 +1941,7 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
             UIImageView *iv = (UIImageView *)v;
             CGFloat w = iv.bounds.size.width;
             CGFloat h = iv.bounds.size.height;
-            if (w >= 16.0 && w <= 48.0 && h >= 16.0 && h <= 48.0 && iv.image != nil) {
+            if (w >= 12.0 && w <= 64.0 && h >= 12.0 && h <= 64.0 && iv.image != nil) {
                 [fallbackIcons addObject:iv];
             }
         }
@@ -1952,18 +1955,24 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
         if (icon.superview) icon.superview.clipsToBounds = NO;
         if (hideLabels) {
             objc_setAssociatedObject(icon, &kWCLIconScaledByUsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            icon.layer.anchorPoint = CGPointMake(0.5, 0.5);
-            CGPoint targetCenter = CGPointMake(targetX, targetY);
-            if (icon.superview && icon.superview != btn) {
-                targetCenter = [btn convertPoint:targetCenter toView:icon.superview];
+            // 先重置为单位矩阵再读取 AutoLayout 原始中心点，用纯 transform 平移+缩放，彻底避免被约束拉回
+            CGAffineTransform prevT = icon.transform;
+            if (!CGAffineTransformIsIdentity(prevT)) {
+                icon.transform = CGAffineTransformIdentity;
             }
-            if (fabs(icon.center.x - targetCenter.x) > 0.5 || fabs(icon.center.y - targetCenter.y) > 0.5) {
-                icon.center = targetCenter;
+            CGFloat dx = 0.0, dy = 0.0;
+            if (hasTabCoord && icon.superview) {
+                CGPoint origInTab = [icon.superview convertPoint:icon.center toView:tabView];
+                dx = targetInTab.x - origInTab.x;
+                dy = targetInTab.y - origInTab.y;
+            } else {
+                CGPoint origInBtn = (icon.superview == btn) ? icon.center : [icon.superview convertPoint:icon.center toView:btn];
+                dx = CGRectGetMidX(btn.bounds) - origInBtn.x;
+                dy = CGRectGetMidY(btn.bounds) - origInBtn.y;
             }
-            CGAffineTransform t = CGAffineTransformMakeScale(iconScale, iconScale);
-            if (!CGAffineTransformEqualToTransform(icon.transform, t)) {
-                icon.transform = t;
-            }
+            CGAffineTransform targetT = CGAffineTransformTranslate(CGAffineTransformIdentity, dx, dy);
+            targetT = CGAffineTransformScale(targetT, iconScale, iconScale);
+            icon.transform = targetT;
         } else if ([objc_getAssociatedObject(icon, &kWCLIconScaledByUsKey) boolValue]) {
             icon.transform = CGAffineTransformIdentity;
             objc_setAssociatedObject(icon, &kWCLIconScaledByUsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2427,7 +2436,7 @@ static void wcl_clearNavBarBackgroundViews(UINavigationBar *navBar, BOOL clear) 
     for (UIView *sub in navBar.subviews) {
         if (sub.tag == kWCLNavLeftGlassTag || sub.tag == kWCLNavRightGlassTag) continue;
         NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"ContentView"] || [cls containsString:@"ButtonBar"]) continue;
+        if ([cls containsString:@"ContentView"] || [cls containsString:@"ButtonBar"] || [cls containsString:@"TitleView"]) continue;
         BOOL isBg = ([cls containsString:@"BarBackground"] ||
                      [cls containsString:@"Backdrop"] ||
                      [cls containsString:@"VisualEffect"] ||
@@ -2436,18 +2445,25 @@ static void wcl_clearNavBarBackgroundViews(UINavigationBar *navBar, BOOL clear) 
                      [cls containsString:@"BarBg"] ||
                      [cls containsString:@"Shadow"] ||
                      [cls containsString:@"Background"] ||
-                     ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= CGRectGetWidth(navBar.bounds) * 0.80));
+                     [sub isKindOfClass:[UIVisualEffectView class]] ||
+                     ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= CGRectGetWidth(navBar.bounds) * 0.70));
         if (isBg) {
             wcl_setViewHiddenByUs(sub, clear);
             if (clear) {
                 wcl_setBgClearedByUs(sub, YES);
+                sub.opaque = NO;
+                if ([sub isKindOfClass:[UIVisualEffectView class]]) {
+                    ((UIVisualEffectView *)sub).effect = nil;
+                }
                 for (UIView *child in sub.subviews) {
                     wcl_setViewHiddenByUs(child, YES);
+                    wcl_setBgClearedByUs(child, YES);
                 }
             } else {
                 wcl_setBgClearedByUs(sub, NO);
                 for (UIView *child in sub.subviews) {
                     wcl_setViewHiddenByUs(child, NO);
+                    wcl_setBgClearedByUs(child, NO);
                 }
             }
         }
@@ -2500,18 +2516,24 @@ static void wcl_applyMainTabNavTransparent(UIViewController *vc) {
         }
         wcl_clearNavBarBackgroundViews(navBar, YES);
 
-        // 同步隐藏主页控制器顶部自绘假导航栏/边缘遮罩层
+        // 让主页列表内容可滚动穿透到透明顶栏下方，同时隐藏微信顶部自绘假导航栏/边缘遮罩层
         CGFloat viewW = CGRectGetWidth(vc.view.bounds);
         for (UIView *sub in vc.view.subviews) {
             if (sub.tag == kWCLGlobalBgTag || sub.tag == kWCLNavGradTag) continue;
-            if ([sub isKindOfClass:[UITableView class]] || [sub isKindOfClass:[UICollectionView class]]) continue;
-            if (CGRectGetMinY(sub.frame) <= 2.0 && CGRectGetHeight(sub.frame) <= 130.0 && CGRectGetWidth(sub.frame) >= viewW - 8.0) {
+            if ([sub isKindOfClass:[UITableView class]] || [sub isKindOfClass:[UICollectionView class]]) {
+                sub.clipsToBounds = NO;
+                continue;
+            }
+            if (CGRectGetMinY(sub.frame) <= 4.0 && CGRectGetHeight(sub.frame) <= 135.0 && CGRectGetWidth(sub.frame) >= viewW - 12.0) {
                 NSString *sCls = NSStringFromClass([sub class]);
                 if ([sCls containsString:@"EdgeEffect"] || [sCls containsString:@"HardEdge"] ||
-                    [sCls containsString:@"NavBarBg"] || [sCls containsString:@"BarBackground"] ||
-                    [sCls containsString:@"TopBarBg"] || [sCls containsString:@"VisualEffect"] ||
-                    [sCls containsString:@"NavBg"]) {
+                    [sCls containsString:@"NavBar"] || [sCls containsString:@"BarBackground"] ||
+                    [sCls containsString:@"TopBar"] || [sCls containsString:@"VisualEffect"] ||
+                    [sCls containsString:@"NavBg"] || [sCls containsString:@"Backdrop"] ||
+                    [sub isKindOfClass:[UIVisualEffectView class]] ||
+                    (sub.subviews.count == 0 && ![sub isKindOfClass:[UILabel class]] && ![sub isKindOfClass:[UIControl class]])) {
                     wcl_setViewHiddenByUs(sub, YES);
+                    wcl_setBgClearedByUs(sub, YES);
                 }
             }
         }
@@ -2558,6 +2580,9 @@ static void wcl_setupMainTabVCObserver(UIViewController *vc) {
 }
 
 static void (*orig_mmNavBarLayoutSubviews)(id, SEL) = NULL;
+static void (*orig_navBarSetBgColor)(id, SEL, id) = NULL;
+static void (*orig_mmNavBarSetBgColor)(id, SEL, id) = NULL;
+static void (*orig_navBarSetBarTintColor)(id, SEL, id) = NULL;
 
 static BOOL wcl_navBarBelongsToMainTab(UINavigationBar *navBar) {
     id del = navBar.delegate;
@@ -2594,6 +2619,21 @@ static void wcl_navBarLayoutSubviews(UINavigationBar *self, SEL _cmd) {
 static void wcl_mmNavBarLayoutSubviews(UINavigationBar *self, SEL _cmd) {
     if (orig_mmNavBarLayoutSubviews) orig_mmNavBarLayoutSubviews(self, _cmd);
     wcl_handleNavBarLayout(self);
+}
+
+static void wcl_navBarSetBgColor(UINavigationBar *self, SEL _cmd, UIColor *color) {
+    UIColor *c = (gPrefs.masterEnabled && gPrefs.navHideBg && wcl_navBarBelongsToMainTab(self)) ? [UIColor clearColor] : color;
+    if (orig_navBarSetBgColor) orig_navBarSetBgColor(self, _cmd, c);
+}
+
+static void wcl_mmNavBarSetBgColor(UINavigationBar *self, SEL _cmd, UIColor *color) {
+    UIColor *c = (gPrefs.masterEnabled && gPrefs.navHideBg && wcl_navBarBelongsToMainTab(self)) ? [UIColor clearColor] : color;
+    if (orig_mmNavBarSetBgColor) orig_mmNavBarSetBgColor(self, _cmd, c);
+}
+
+static void wcl_navBarSetBarTintColor(UINavigationBar *self, SEL _cmd, UIColor *color) {
+    UIColor *c = (gPrefs.masterEnabled && gPrefs.navHideBg && wcl_navBarBelongsToMainTab(self)) ? [UIColor clearColor] : color;
+    if (orig_navBarSetBarTintColor) orig_navBarSetBarTintColor(self, _cmd, c);
 }
 
 static void wcl_mainVCViewWillAppear(UIViewController *self, SEL _cmd, BOOL animated) {
@@ -4393,9 +4433,14 @@ static void wcl_initHooks(void) {
 
     // 2. 主页 Tab 控制器（全局背景 + 主页顶栏透明 + 顶栏渐变）
     wcl_hookVoidNoArgMethod("UINavigationBar", @selector(layoutSubviews), (IMP)wcl_navBarLayoutSubviews, (IMP *)&orig_navBarLayoutSubviews);
+    wcl_hookVoidObjMethod("UINavigationBar", @selector(setBackgroundColor:), (IMP)wcl_navBarSetBgColor, (IMP *)&orig_navBarSetBgColor);
+    wcl_hookVoidObjMethod("UINavigationBar", @selector(setBarTintColor:), (IMP)wcl_navBarSetBarTintColor, (IMP *)&orig_navBarSetBarTintColor);
     Class mmNavBarCls = NSClassFromString(@"MMUINavigationBar");
     if (mmNavBarCls && wcl_classDefinesOwnMethod(mmNavBarCls, @selector(layoutSubviews))) {
         wcl_hookVoidNoArgMethod("MMUINavigationBar", @selector(layoutSubviews), (IMP)wcl_mmNavBarLayoutSubviews, (IMP *)&orig_mmNavBarLayoutSubviews);
+    }
+    if (mmNavBarCls && wcl_classDefinesOwnMethod(mmNavBarCls, @selector(setBackgroundColor:))) {
+        wcl_hookVoidObjMethod("MMUINavigationBar", @selector(setBackgroundColor:), (IMP)wcl_mmNavBarSetBgColor, (IMP *)&orig_mmNavBarSetBgColor);
     }
 
     Class mainVC = NSClassFromString(@"NewMainFrameViewController");
