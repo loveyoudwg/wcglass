@@ -2661,15 +2661,6 @@ static BOOL wcl_containsInteractiveOrInput(UIView *v) {
     return NO;
 }
 
-static BOOL wcl_isPanelOrProtectedView(UIView *v) {
-    NSString *cls = NSStringFromClass([v class]);
-    if ([v isKindOfClass:[UICollectionView class]] || [v isKindOfClass:[UITableView class]]) return YES;
-    NSArray *tokens = @[@"Emoticon", @"Panel", @"Board", @"ToolPage", @"Record", @"VoiceInput", @"Dictation", @"Menu", @"Popup"];
-    for (NSString *tok in tokens) {
-        if ([cls containsString:tok]) return YES;
-    }
-    return NO;
-}
 
 static void wcl_clearKnownInputBgIvars(UIView *barView, BOOL clearBg) {
     static const char *const kIvars[] = {
