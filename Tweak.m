@@ -414,7 +414,7 @@ static UIViewController *wcl_topViewController(void) {
 - (void)wcl_openSettingsFromTab:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
     UIViewController *topVC = wcl_topViewController();
-    if (!topVC || [topVC isKindOfClass:[UINavigationController class]] && [((UINavigationController *)topVC).topViewController isKindOfClass:[WCLGlassSettingsViewController class]]) return;
+    if (!topVC || ([topVC isKindOfClass:[UINavigationController class]] && [((UINavigationController *)topVC).topViewController isKindOfClass:[WCLGlassSettingsViewController class]])) return;
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[WCLGlassSettingsViewController new]];
     [topVC presentViewController:nav animated:YES completion:nil];
 }
