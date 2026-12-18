@@ -23,7 +23,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleKind) {
     WCLBubbleKindPay
 };
 
-#pragma mark - Preference Keys (严格对齐 液态玻璃 2.0)
+#pragma mark - Preference Keys (液态玻璃 3.0)
 
 // 界面总开关 & 液态玻璃核心参数 (IMG_0595)
 static NSString *const kWCLMasterEnabledKey       = @"WCL2_Master_Enabled";
@@ -35,9 +35,8 @@ static NSString *const kWCLGlassRefractionKey     = @"WCL2_GlassRefraction";
 static NSString *const kWCLGlassBlurRadiusKey     = @"WCL2_GlassBlurRadius";
 
 // 基本设置 (IMG_0595 + WeChatStyle 底栏需求)
-static NSString *const kWCLRoundAvatarKey         = @"WCL2_RoundAvatar";
 static NSString *const kWCLTabHideLabelsKey       = @"WCL2_TabHideLabels";
-static NSString *const kWCLTabIconScaleKey        = @"WCL2_TabIconScale";
+static NSString *const kWCLTabIconScaleKey        = @"WCL3_TabIconScale";
 
 // 聊天界面 (IMG_0596)
 static NSString *const kWCLBubbleEnabledKey       = @"WCL2_Bubble_Enabled";
@@ -89,8 +88,10 @@ static char kWCLOrigTextColorKey;
 static char kWCLHiddenLayerKey;
 static char kWCLOrigLayerBgKey;
 static char kWCLIconScaledByUsKey;
-static char kWCLAvatarCornerKey;
-static char kWCLOrigAvatarCornerKey;
+static char kWCLNavItemOrigStdAppKey;
+static char kWCLNavItemOrigScrollAppKey;
+static char kWCLNavItemOrigCompactAppKey;
+static char kWCLNavBarBusyKey;
 static char kWCLTabInitKey;
 static char kWCLTabBusyKey;
 static char kWCLTabBtnBusyKey;
@@ -199,7 +200,6 @@ typedef struct {
     CGFloat refractionValue;   // 0.00 ~ 40.00 (UI 显示 20.03)
     CGFloat blurRadius;        // 0.00 ~ 20.00 (UI 显示 2.00)
 
-    BOOL roundAvatar;
     BOOL tabHideLabels;
     CGFloat tabIconScale;
 
@@ -253,9 +253,8 @@ static void wcl_loadPrefs(void) {
     gGlassLightColor = wcl_colorFromHex(wcl_udHex(ud, kWCLGlassLightColorKey, @"#FFFFFF"), [UIColor whiteColor]);
     gGlassDarkColor  = wcl_colorFromHex(wcl_udHex(ud, kWCLGlassDarkColorKey, @"#1C1C1C"), [UIColor colorWithWhite:0.11 alpha:1.0]);
 
-    gPrefs.roundAvatar        = wcl_udBool(ud, kWCLRoundAvatarKey, NO);
     gPrefs.tabHideLabels      = wcl_udBool(ud, kWCLTabHideLabelsKey, YES);
-    gPrefs.tabIconScale       = wcl_udFloat(ud, kWCLTabIconScaleKey, 1.35);
+    gPrefs.tabIconScale       = wcl_udFloat(ud, kWCLTabIconScaleKey, 2.50);
 
     gPrefs.bubbleEnabled      = wcl_udBool(ud, kWCLBubbleEnabledKey, YES);
     gBubbleInLightBg   = wcl_colorFromHex(wcl_udHex(ud, kWCLBubbleInLightBgKey, @"#FFFFFF"), [UIColor whiteColor]);
@@ -291,7 +290,7 @@ static void wcl_resetAllDefaults(void) {
     NSArray *keys = @[
         kWCLMasterEnabledKey, kWCLTransparentModeKey, kWCLGlassLightColorKey, kWCLGlassDarkColorKey,
         kWCLGlassColorAlphaKey, kWCLGlassRefractionKey, kWCLGlassBlurRadiusKey,
-        kWCLRoundAvatarKey, kWCLTabHideLabelsKey, kWCLTabIconScaleKey,
+        kWCLTabHideLabelsKey, kWCLTabIconScaleKey,
         kWCLBubbleEnabledKey, kWCLBubbleInLightBgKey, kWCLBubbleInDarkBgKey,
         kWCLBubbleOutLightBgKey, kWCLBubbleOutDarkBgKey, kWCLBubbleBgAlphaKey,
         kWCLBubbleInLightTextKey, kWCLBubbleInDarkTextKey, kWCLBubbleOutLightTextKey, kWCLBubbleOutDarkTextKey,
@@ -1650,7 +1649,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 @end
 
-// --- Main Page: 液态玻璃 2.0 (严格还原 IMG_0595 + 基本设置隐藏底栏文字开关) ---
+// --- Main Page: 液态玻璃 3.0 ---
 @interface WCLGlassSettingsViewController : WCLSettingsBaseVC
 @end
 
@@ -1674,7 +1673,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
     UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 4, header.bounds.size.width - 32, 42)];
     titleLbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    titleLbl.text = @"液态玻璃 2.0";
+    titleLbl.text = @"液态玻璃 3.0";
     titleLbl.textAlignment = NSTextAlignmentCenter;
     titleLbl.font = [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold];
     [header addSubview:titleLbl];
@@ -1695,7 +1694,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 - (void)wcl_resetTapped {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"恢复默认参数"
-                                                                   message:@"将恢复为「液态玻璃 2.0」默认配色与滑块数值。"
+                                                                   message:@"将恢复为「液态玻璃 3.0」默认配色与滑块数值。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"重置" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
@@ -1716,7 +1715,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 1;
     if (section == 1) return 6;
-    return 5;
+    return 4;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -1745,16 +1744,15 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
             wcl_notifyChanged();
         }];
     }
-    if (indexPath.row == 0) return [self switchCellWithTitle:@"头像圆角" on:gPrefs.roundAvatar key:kWCLRoundAvatarKey];
-    if (indexPath.row == 1) return [self switchCellWithTitle:@"隐藏底栏文字" on:gPrefs.tabHideLabels key:kWCLTabHideLabelsKey];
-    if (indexPath.row == 2) {
-        return [[WCLSliderCell alloc] initWithTitle:@"图标放大" min:1.0 max:1.6 value:(float)gPrefs.tabIconScale format:@"%.2fx" onChange:^(float val) {
+    if (indexPath.row == 0) return [self switchCellWithTitle:@"隐藏底栏文字" on:gPrefs.tabHideLabels key:kWCLTabHideLabelsKey];
+    if (indexPath.row == 1) {
+        return [[WCLSliderCell alloc] initWithTitle:@"图标放大" min:1.0 max:3.0 value:(float)gPrefs.tabIconScale format:@"%.2fx" onChange:^(float val) {
             [[NSUserDefaults standardUserDefaults] setDouble:val forKey:kWCLTabIconScaleKey];
             wcl_notifyChanged();
         }];
     }
     UITableViewCell *navCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    navCell.textLabel.text = (indexPath.row == 3) ? @"聊天界面" : @"其他设置";
+    navCell.textLabel.text = (indexPath.row == 2) ? @"聊天界面" : @"其他设置";
     navCell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return navCell;
 }
@@ -1765,9 +1763,9 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         if (indexPath.row == 1) [self openColorPickerForKey:kWCLGlassLightColorKey defaultHex:@"#FFFFFF" atIndexPath:indexPath];
         else if (indexPath.row == 2) [self openColorPickerForKey:kWCLGlassDarkColorKey defaultHex:@"#1C1C1C" atIndexPath:indexPath];
     } else if (indexPath.section == 2) {
-        if (indexPath.row == 3) {
+        if (indexPath.row == 2) {
             [self.navigationController pushViewController:[WCLChatSettingsViewController new] animated:YES];
-        } else if (indexPath.row == 4) {
+        } else if (indexPath.row == 3) {
             [self.navigationController pushViewController:[WCLOtherSettingsViewController new] animated:YES];
         }
     }
@@ -1867,7 +1865,7 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
     objc_setAssociatedObject(btn, &kWCLTabBtnBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     BOOL hideLabels = (gPrefs.masterEnabled && gPrefs.tabHideLabels);
-    CGFloat iconScale = MAX(1.0, MIN(1.6, gPrefs.tabIconScale));
+    CGFloat iconScale = MAX(1.0, MIN(3.0, gPrefs.tabIconScale));
     UIView *tabView = ownerTab ?: wcl_findOwnerTabView(btn);
 
     CGFloat targetY = CGRectGetMidY(btn.bounds);
@@ -1921,8 +1919,12 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
         }
     }
 
+    btn.clipsToBounds = NO;
+    if (tabView) tabView.clipsToBounds = NO;
+
     NSArray<UIView *> *icons = (priorityIcons.count > 0) ? priorityIcons : fallbackIcons;
     for (UIView *icon in icons) {
+        if (icon.superview) icon.superview.clipsToBounds = NO;
         if (hideLabels) {
             objc_setAssociatedObject(icon, &kWCLIconScaledByUsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             icon.layer.anchorPoint = CGPointMake(0.5, 0.5);
@@ -1938,7 +1940,6 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
                 icon.transform = t;
             }
         } else if (gPrefs.masterEnabled) {
-            // 显示文字时对照参考图保持饱满图标比例 (1.12x)
             objc_setAssociatedObject(icon, &kWCLIconScaledByUsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             CGAffineTransform t = CGAffineTransformMakeScale(1.12, 1.12);
             if (!CGAffineTransformEqualToTransform(icon.transform, t)) {
@@ -1948,6 +1949,13 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
             icon.transform = CGAffineTransformIdentity;
             objc_setAssociatedObject(icon, &kWCLIconScaledByUsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [btn setNeedsLayout];
+        }
+    }
+
+    // 图标放大 2.5 倍时确保未读红点与数字角标始终在最上层
+    for (UIView *sub in btn.subviews) {
+        if (wcl_isBadgeView(sub)) {
+            [btn bringSubviewToFront:sub];
         }
     }
 
@@ -2193,10 +2201,23 @@ static void (*orig_chatViewWillAppear)(id, SEL, BOOL) = NULL;
 static void (*orig_chatViewDidAppear)(id, SEL, BOOL) = NULL;
 static void (*orig_chatViewDidLayout)(id, SEL) = NULL;
 static void (*orig_chatViewWillDisappear)(id, SEL, BOOL) = NULL;
+static void (*orig_mainVCViewWillAppear)(id, SEL, BOOL) = NULL;
+static void (*orig_mainVCViewDidAppear)(id, SEL, BOOL) = NULL;
 static void (*orig_mainVCViewDidLayout)(id, SEL) = NULL;
+static void (*orig_mainVCViewWillDisappear)(id, SEL, BOOL) = NULL;
+static void (*orig_contactsVCViewWillAppear)(id, SEL, BOOL) = NULL;
+static void (*orig_contactsVCViewDidAppear)(id, SEL, BOOL) = NULL;
 static void (*orig_contactsVCViewDidLayout)(id, SEL) = NULL;
+static void (*orig_contactsVCViewWillDisappear)(id, SEL, BOOL) = NULL;
+static void (*orig_findVCViewWillAppear)(id, SEL, BOOL) = NULL;
+static void (*orig_findVCViewDidAppear)(id, SEL, BOOL) = NULL;
 static void (*orig_findVCViewDidLayout)(id, SEL) = NULL;
+static void (*orig_findVCViewWillDisappear)(id, SEL, BOOL) = NULL;
+static void (*orig_moreVCViewWillAppear)(id, SEL, BOOL) = NULL;
+static void (*orig_moreVCViewDidAppear)(id, SEL, BOOL) = NULL;
 static void (*orig_moreVCViewDidLayout)(id, SEL) = NULL;
+static void (*orig_moreVCViewWillDisappear)(id, SEL, BOOL) = NULL;
+static void (*orig_navBarLayoutSubviews)(id, SEL) = NULL;
 
 static void wcl_applyGlobalBgToVC(UIViewController *vc, BOOL forceClearTable) {
     if (!vc || !vc.isViewLoaded || CGRectIsEmpty(vc.view.bounds)) return;
@@ -2272,41 +2293,231 @@ static void wcl_applyNavGradientOnVC(UIViewController *vc) {
     }
 }
 
+static void wcl_saveNavBarStateIfNeeded(UINavigationBar *navBar);
+static void wcl_restoreNavBarForVC(UIViewController *vc);
+
+static BOOL wcl_isMainTabVC(UIViewController *vc) {
+    if (!vc) return NO;
+    NSString *cls = NSStringFromClass([vc class]);
+    return ([cls isEqualToString:@"NewMainFrameViewController"] ||
+            [cls isEqualToString:@"ContactsViewController"] ||
+            [cls isEqualToString:@"FindFriendEntryViewController"] ||
+            [cls isEqualToString:@"MoreViewController"]);
+}
+
+static void wcl_clearNavBarBackgroundViews(UINavigationBar *navBar, BOOL clear) {
+    if (!navBar) return;
+    for (UIView *sub in navBar.subviews) {
+        if (sub.tag == kWCLNavLeftGlassTag || sub.tag == kWCLNavRightGlassTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"ContentView"]) continue;
+        BOOL isBg = ([cls containsString:@"BarBackground"] ||
+                     [cls containsString:@"Backdrop"] ||
+                     [cls containsString:@"VisualEffect"] ||
+                     [cls containsString:@"EdgeEffect"] ||
+                     [cls containsString:@"HardEdge"] ||
+                     [cls containsString:@"BarBg"] ||
+                     [cls containsString:@"Background"] ||
+                     ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= CGRectGetWidth(navBar.bounds) * 0.85));
+        if (isBg) {
+            wcl_setViewHiddenByUs(sub, clear);
+        }
+    }
+}
+
+static void wcl_applyMainTabNavTransparent(UIViewController *vc) {
+    if (!vc || !vc.isViewLoaded) return;
+    UINavigationController *nav = vc.navigationController;
+    UINavigationBar *navBar = nav.navigationBar;
+    if (!navBar) return;
+    // 仅当当前主 Tab 控制器处于栈顶时操作共享导航栏，避免影响二级页面
+    if (nav.topViewController && nav.topViewController != vc) return;
+
+    wcl_saveNavBarStateIfNeeded(navBar);
+    BOOL clearNav = (gPrefs.masterEnabled && gPrefs.navHideBg);
+
+    if (clearNav) {
+        vc.edgesForExtendedLayout = UIRectEdgeAll;
+        vc.extendedLayoutIncludesOpaqueBars = YES;
+
+        navBar.translucent = YES;
+        navBar.backgroundColor = [UIColor clearColor];
+        navBar.barTintColor = [UIColor clearColor];
+        navBar.opaque = NO;
+        [navBar setBackgroundImage:wcl_clearImage() forBarMetrics:UIBarMetricsDefault];
+        navBar.shadowImage = wcl_clearImage();
+
+        if (@available(iOS 15.0, *)) {
+            if (!objc_getAssociatedObject(vc.navigationItem, &kWCLNavItemOrigStdAppKey) && vc.navigationItem.standardAppearance) {
+                objc_setAssociatedObject(vc.navigationItem, &kWCLNavItemOrigStdAppKey, vc.navigationItem.standardAppearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            if (!objc_getAssociatedObject(vc.navigationItem, &kWCLNavItemOrigScrollAppKey) && vc.navigationItem.scrollEdgeAppearance) {
+                objc_setAssociatedObject(vc.navigationItem, &kWCLNavItemOrigScrollAppKey, vc.navigationItem.scrollEdgeAppearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            if (!objc_getAssociatedObject(vc.navigationItem, &kWCLNavItemOrigCompactAppKey) && vc.navigationItem.compactAppearance) {
+                objc_setAssociatedObject(vc.navigationItem, &kWCLNavItemOrigCompactAppKey, vc.navigationItem.compactAppearance, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            UINavigationBarAppearance *app = [[UINavigationBarAppearance alloc] init];
+            [app configureWithTransparentBackground];
+            app.backgroundColor = [UIColor clearColor];
+            app.shadowColor = [UIColor clearColor];
+            navBar.standardAppearance = app;
+            navBar.scrollEdgeAppearance = app;
+            navBar.compactAppearance = app;
+            navBar.compactScrollEdgeAppearance = app;
+            vc.navigationItem.standardAppearance = app;
+            vc.navigationItem.scrollEdgeAppearance = app;
+            vc.navigationItem.compactAppearance = app;
+        }
+        wcl_clearNavBarBackgroundViews(navBar, YES);
+
+        // 同步隐藏主页控制器顶部自绘假导航栏/边缘遮罩层
+        CGFloat viewW = CGRectGetWidth(vc.view.bounds);
+        for (UIView *sub in vc.view.subviews) {
+            if (sub.tag == kWCLGlobalBgTag || sub.tag == kWCLNavGradTag) continue;
+            if ([sub isKindOfClass:[UITableView class]] || [sub isKindOfClass:[UICollectionView class]]) continue;
+            if (CGRectGetMinY(sub.frame) <= 2.0 && CGRectGetHeight(sub.frame) <= 130.0 && CGRectGetWidth(sub.frame) >= viewW - 8.0) {
+                NSString *sCls = NSStringFromClass([sub class]);
+                if ([sCls containsString:@"EdgeEffect"] || [sCls containsString:@"HardEdge"] ||
+                    [sCls containsString:@"NavBarBg"] || [sCls containsString:@"BarBackground"] ||
+                    [sCls containsString:@"TopBarBg"] || [sCls containsString:@"VisualEffect"] ||
+                    [sCls containsString:@"NavBg"]) {
+                    wcl_setViewHiddenByUs(sub, YES);
+                }
+            }
+        }
+    } else {
+        wcl_restoreNavBarForVC(vc);
+        if (@available(iOS 15.0, *)) {
+            vc.navigationItem.standardAppearance = objc_getAssociatedObject(vc.navigationItem, &kWCLNavItemOrigStdAppKey);
+            vc.navigationItem.scrollEdgeAppearance = objc_getAssociatedObject(vc.navigationItem, &kWCLNavItemOrigScrollAppKey);
+            vc.navigationItem.compactAppearance = objc_getAssociatedObject(vc.navigationItem, &kWCLNavItemOrigCompactAppKey);
+        }
+        for (UIView *sub in vc.view.subviews) {
+            if (sub.tag == kWCLGlobalBgTag || sub.tag == kWCLNavGradTag) continue;
+            wcl_setViewHiddenByUs(sub, NO);
+        }
+    }
+}
+
+static void wcl_refreshMainTabVC(UIViewController *vc) {
+    if (!vc || !vc.isViewLoaded) return;
+    wcl_applyGlobalBgToVC(vc, NO);
+    wcl_applyNavGradientOnVC(vc);
+    wcl_applyMainTabNavTransparent(vc);
+}
+
+static void wcl_handleMainTabWillDisappear(UIViewController *vc) {
+    UINavigationController *nav = vc.navigationController;
+    if (!nav) return;
+    UIViewController *top = nav.topViewController;
+    if (top && top != vc && !wcl_isMainTabVC(top) &&
+        ![NSStringFromClass([top class]) isEqualToString:@"BaseMsgContentViewController"]) {
+        wcl_restoreNavBarForVC(vc);
+    }
+}
+
 static void wcl_setupMainTabVCObserver(UIViewController *vc) {
     if (objc_getAssociatedObject(vc, &kWCLGlobalBgHookInitKey)) return;
     objc_setAssociatedObject(vc, &kWCLGlobalBgHookInitKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UIViewController *weakVC = vc;
     [[NSNotificationCenter defaultCenter] addObserverForName:kWCLSettingsChangedNote object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification * _Nonnull note) {
         if (weakVC && weakVC.isViewLoaded) {
-            wcl_applyGlobalBgToVC(weakVC, NO);
-            wcl_applyNavGradientOnVC(weakVC);
+            wcl_refreshMainTabVC(weakVC);
         }
     }];
 }
 
+static void wcl_navBarLayoutSubviews(UINavigationBar *self, SEL _cmd) {
+    if (orig_navBarLayoutSubviews) orig_navBarLayoutSubviews(self, _cmd);
+    if (!gPrefs.masterEnabled || !gPrefs.navHideBg) return;
+    if ([objc_getAssociatedObject(self, &kWCLNavBarBusyKey) boolValue]) return;
+    id del = self.delegate;
+    if ([del isKindOfClass:[UINavigationController class]]) {
+        UIViewController *top = ((UINavigationController *)del).topViewController;
+        if (wcl_isMainTabVC(top)) {
+            objc_setAssociatedObject(self, &kWCLNavBarBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            wcl_clearNavBarBackgroundViews(self, YES);
+            if (![self.backgroundColor isEqual:[UIColor clearColor]]) self.backgroundColor = [UIColor clearColor];
+            objc_setAssociatedObject(self, &kWCLNavBarBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+}
+
+static void wcl_mainVCViewWillAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_mainVCViewWillAppear) orig_mainVCViewWillAppear(self, _cmd, animated);
+    wcl_setupMainTabVCObserver(self);
+    wcl_refreshMainTabVC(self);
+}
+static void wcl_mainVCViewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_mainVCViewDidAppear) orig_mainVCViewDidAppear(self, _cmd, animated);
+    wcl_refreshMainTabVC(self);
+}
 static void wcl_mainVCViewDidLayout(UIViewController *self, SEL _cmd) {
     if (orig_mainVCViewDidLayout) orig_mainVCViewDidLayout(self, _cmd);
     wcl_setupMainTabVCObserver(self);
-    wcl_applyGlobalBgToVC(self, NO);
-    wcl_applyNavGradientOnVC(self);
+    wcl_refreshMainTabVC(self);
+}
+static void wcl_mainVCViewWillDisappear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_mainVCViewWillDisappear) orig_mainVCViewWillDisappear(self, _cmd, animated);
+    wcl_handleMainTabWillDisappear(self);
+}
+
+static void wcl_contactsVCViewWillAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_contactsVCViewWillAppear) orig_contactsVCViewWillAppear(self, _cmd, animated);
+    wcl_setupMainTabVCObserver(self);
+    wcl_refreshMainTabVC(self);
+}
+static void wcl_contactsVCViewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_contactsVCViewDidAppear) orig_contactsVCViewDidAppear(self, _cmd, animated);
+    wcl_refreshMainTabVC(self);
 }
 static void wcl_contactsVCViewDidLayout(UIViewController *self, SEL _cmd) {
     if (orig_contactsVCViewDidLayout) orig_contactsVCViewDidLayout(self, _cmd);
     wcl_setupMainTabVCObserver(self);
-    wcl_applyGlobalBgToVC(self, NO);
-    wcl_applyNavGradientOnVC(self);
+    wcl_refreshMainTabVC(self);
+}
+static void wcl_contactsVCViewWillDisappear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_contactsVCViewWillDisappear) orig_contactsVCViewWillDisappear(self, _cmd, animated);
+    wcl_handleMainTabWillDisappear(self);
+}
+
+static void wcl_findVCViewWillAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_findVCViewWillAppear) orig_findVCViewWillAppear(self, _cmd, animated);
+    wcl_setupMainTabVCObserver(self);
+    wcl_refreshMainTabVC(self);
+}
+static void wcl_findVCViewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_findVCViewDidAppear) orig_findVCViewDidAppear(self, _cmd, animated);
+    wcl_refreshMainTabVC(self);
 }
 static void wcl_findVCViewDidLayout(UIViewController *self, SEL _cmd) {
     if (orig_findVCViewDidLayout) orig_findVCViewDidLayout(self, _cmd);
     wcl_setupMainTabVCObserver(self);
-    wcl_applyGlobalBgToVC(self, NO);
-    wcl_applyNavGradientOnVC(self);
+    wcl_refreshMainTabVC(self);
+}
+static void wcl_findVCViewWillDisappear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_findVCViewWillDisappear) orig_findVCViewWillDisappear(self, _cmd, animated);
+    wcl_handleMainTabWillDisappear(self);
+}
+
+static void wcl_moreVCViewWillAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_moreVCViewWillAppear) orig_moreVCViewWillAppear(self, _cmd, animated);
+    wcl_setupMainTabVCObserver(self);
+    wcl_refreshMainTabVC(self);
+}
+static void wcl_moreVCViewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_moreVCViewDidAppear) orig_moreVCViewDidAppear(self, _cmd, animated);
+    wcl_refreshMainTabVC(self);
 }
 static void wcl_moreVCViewDidLayout(UIViewController *self, SEL _cmd) {
     if (orig_moreVCViewDidLayout) orig_moreVCViewDidLayout(self, _cmd);
     wcl_setupMainTabVCObserver(self);
-    wcl_applyGlobalBgToVC(self, NO);
-    wcl_applyNavGradientOnVC(self);
+    wcl_refreshMainTabVC(self);
+}
+static void wcl_moreVCViewWillDisappear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (orig_moreVCViewWillDisappear) orig_moreVCViewWillDisappear(self, _cmd, animated);
+    wcl_handleMainTabWillDisappear(self);
 }
 
 static NSString *wcl_extractChatUserName(UIViewController *vc) {
@@ -3553,6 +3764,9 @@ static UIImage *wcl_firstUIImageInView(UIView *v, int depth) {
 }
 
 static void wcl_styleAvatarAndCaptureOpponent(UIView *cellView, BOOL isOutgoing) {
+    if (isOutgoing || gActiveChatIsGroup || !gPrefs.masterEnabled || !gPrefs.navGlassify || gCachedOpponentAvatar) {
+        return;
+    }
     UIView *headView = wcl_safeObjectIvar(cellView, "m_headImageView");
     if (![headView isKindOfClass:[UIView class]]) {
         for (UIView *sub in cellView.subviews) {
@@ -3564,38 +3778,13 @@ static void wcl_styleAvatarAndCaptureOpponent(UIView *cellView, BOOL isOutgoing)
     }
     if (!headView) return;
 
-    CGFloat w = CGRectGetWidth(headView.bounds);
-    BOOL roundOn = (gPrefs.masterEnabled && gPrefs.roundAvatar);
-    if (w >= 28.0 && w <= 56.0) {
-        if (roundOn) {
-            if (![objc_getAssociatedObject(headView, &kWCLAvatarCornerKey) boolValue]) {
-                objc_setAssociatedObject(headView, &kWCLAvatarCornerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                objc_setAssociatedObject(headView, &kWCLOrigAvatarCornerKey, @(headView.layer.cornerRadius), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
-            headView.layer.cornerRadius = w * 0.5;
-            headView.clipsToBounds = YES;
-            for (UIView *sub in headView.subviews) {
-                if ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.bounds) >= w * 0.85) {
-                    sub.layer.cornerRadius = CGRectGetWidth(sub.bounds) * 0.5;
-                    sub.clipsToBounds = YES;
-                }
-            }
-        } else if ([objc_getAssociatedObject(headView, &kWCLAvatarCornerKey) boolValue]) {
-            NSNumber *origR = objc_getAssociatedObject(headView, &kWCLOrigAvatarCornerKey);
-            headView.layer.cornerRadius = origR ? (CGFloat)[origR doubleValue] : 4.0;
-            objc_setAssociatedObject(headView, &kWCLAvatarCornerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-    }
-
-    if (!isOutgoing && !gActiveChatIsGroup && gPrefs.masterEnabled && gPrefs.navGlassify && !gCachedOpponentAvatar) {
-        UIImage *img = wcl_firstUIImageInView(headView, 0);
-        if (img) {
-            gCachedOpponentAvatar = img;
-            WCLNavTitlePillView *pill = gActiveTitlePill;
-            UIViewController *chatVC = gActiveChatVC;
-            if (pill && chatVC) {
-                [pill updateWithTitle:wcl_extractChatNickname(chatVC) avatarImage:img showAvatar:YES];
-            }
+    UIImage *img = wcl_firstUIImageInView(headView, 0);
+    if (img) {
+        gCachedOpponentAvatar = img;
+        WCLNavTitlePillView *pill = gActiveTitlePill;
+        UIViewController *chatVC = gActiveChatVC;
+        if (pill && chatVC) {
+            [pill updateWithTitle:wcl_extractChatNickname(chatVC) avatarImage:img showAvatar:YES];
         }
     }
 }
@@ -3882,7 +4071,7 @@ static void wcl_reloadTableData(id self, SEL _cmd) {
             [cellCls respondsToSelector:cellSel] &&
             [tableMgr respondsToSelector:insertSecSel]) {
             id section = ((id (*)(id, SEL))objc_msgSend)(secCls, secSel);
-            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 2.0");
+            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.0");
             if (section && cell && [section respondsToSelector:addCellSel]) {
                 objc_setAssociatedObject(section, &kWCLSectionTagKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 ((void (*)(id, SEL, id))objc_msgSend)(section, addCellSel, cell);
@@ -3988,22 +4177,36 @@ static void wcl_initHooks(void) {
         wcl_hookVoidNoArgMethod("MMTabBarItemView", @selector(layoutSubviews), (IMP)wcl_mmTabBtnLayoutSubviews, (IMP *)&orig_mmTabBtnLayoutSubviews);
     }
 
-    // 2. 主页 Tab 控制器（全局背景 + 顶栏渐变）
+    // 2. 主页 Tab 控制器（全局背景 + 主页顶栏透明 + 顶栏渐变）
+    wcl_hookVoidNoArgMethod("UINavigationBar", @selector(layoutSubviews), (IMP)wcl_navBarLayoutSubviews, (IMP *)&orig_navBarLayoutSubviews);
+
     Class mainVC = NSClassFromString(@"NewMainFrameViewController");
-    if (mainVC && wcl_classDefinesOwnMethod(mainVC, @selector(viewDidLayoutSubviews))) {
+    if (mainVC) {
+        wcl_hookVoidBoolMethod("NewMainFrameViewController", @selector(viewWillAppear:), (IMP)wcl_mainVCViewWillAppear, (IMP *)&orig_mainVCViewWillAppear);
+        wcl_hookVoidBoolMethod("NewMainFrameViewController", @selector(viewDidAppear:), (IMP)wcl_mainVCViewDidAppear, (IMP *)&orig_mainVCViewDidAppear);
         wcl_hookVoidNoArgMethod("NewMainFrameViewController", @selector(viewDidLayoutSubviews), (IMP)wcl_mainVCViewDidLayout, (IMP *)&orig_mainVCViewDidLayout);
+        wcl_hookVoidBoolMethod("NewMainFrameViewController", @selector(viewWillDisappear:), (IMP)wcl_mainVCViewWillDisappear, (IMP *)&orig_mainVCViewWillDisappear);
     }
     Class contactsVC = NSClassFromString(@"ContactsViewController");
-    if (contactsVC && wcl_classDefinesOwnMethod(contactsVC, @selector(viewDidLayoutSubviews))) {
+    if (contactsVC) {
+        wcl_hookVoidBoolMethod("ContactsViewController", @selector(viewWillAppear:), (IMP)wcl_contactsVCViewWillAppear, (IMP *)&orig_contactsVCViewWillAppear);
+        wcl_hookVoidBoolMethod("ContactsViewController", @selector(viewDidAppear:), (IMP)wcl_contactsVCViewDidAppear, (IMP *)&orig_contactsVCViewDidAppear);
         wcl_hookVoidNoArgMethod("ContactsViewController", @selector(viewDidLayoutSubviews), (IMP)wcl_contactsVCViewDidLayout, (IMP *)&orig_contactsVCViewDidLayout);
+        wcl_hookVoidBoolMethod("ContactsViewController", @selector(viewWillDisappear:), (IMP)wcl_contactsVCViewWillDisappear, (IMP *)&orig_contactsVCViewWillDisappear);
     }
     Class findVC = NSClassFromString(@"FindFriendEntryViewController");
-    if (findVC && wcl_classDefinesOwnMethod(findVC, @selector(viewDidLayoutSubviews))) {
+    if (findVC) {
+        wcl_hookVoidBoolMethod("FindFriendEntryViewController", @selector(viewWillAppear:), (IMP)wcl_findVCViewWillAppear, (IMP *)&orig_findVCViewWillAppear);
+        wcl_hookVoidBoolMethod("FindFriendEntryViewController", @selector(viewDidAppear:), (IMP)wcl_findVCViewDidAppear, (IMP *)&orig_findVCViewDidAppear);
         wcl_hookVoidNoArgMethod("FindFriendEntryViewController", @selector(viewDidLayoutSubviews), (IMP)wcl_findVCViewDidLayout, (IMP *)&orig_findVCViewDidLayout);
+        wcl_hookVoidBoolMethod("FindFriendEntryViewController", @selector(viewWillDisappear:), (IMP)wcl_findVCViewWillDisappear, (IMP *)&orig_findVCViewWillDisappear);
     }
     Class moreVC = NSClassFromString(@"MoreViewController");
-    if (moreVC && wcl_classDefinesOwnMethod(moreVC, @selector(viewDidLayoutSubviews))) {
+    if (moreVC) {
+        wcl_hookVoidBoolMethod("MoreViewController", @selector(viewWillAppear:), (IMP)wcl_moreVCViewWillAppear, (IMP *)&orig_moreVCViewWillAppear);
+        wcl_hookVoidBoolMethod("MoreViewController", @selector(viewDidAppear:), (IMP)wcl_moreVCViewDidAppear, (IMP *)&orig_moreVCViewDidAppear);
         wcl_hookVoidNoArgMethod("MoreViewController", @selector(viewDidLayoutSubviews), (IMP)wcl_moreVCViewDidLayout, (IMP *)&orig_moreVCViewDidLayout);
+        wcl_hookVoidBoolMethod("MoreViewController", @selector(viewWillDisappear:), (IMP)wcl_moreVCViewWillDisappear, (IMP *)&orig_moreVCViewWillDisappear);
     }
 
     // 3. 聊天窗口全屏透明 + 顶栏(隐藏/渐变/居中头像昵称胶囊)
