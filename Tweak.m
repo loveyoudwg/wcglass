@@ -1527,6 +1527,7 @@ static id wcl_cachedRefractionMesh(CGFloat strength) {
 
 static void (*orig_tabLayoutSubviews)(id, SEL) = NULL;
 static void (*orig_mmTabLayoutSubviews)(id, SEL) = NULL;
+static void (*orig_wcTabLayoutSubviews)(id, SEL) = NULL;
 static void (*orig_tabBtnLayoutSubviews)(id, SEL) = NULL;
 static void (*orig_mmTabBtnLayoutSubviews)(id, SEL) = NULL;
 
@@ -1694,12 +1695,12 @@ static void wcl_adjustTabButton(UIView *btn, UIView *ownerTab) {
     objc_setAssociatedObject(btn, &kWCLTabBtnBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void __attribute__((unused)) wcl_tabBtnLayoutSubviews(UIView *self, SEL _cmd) {
+static void wcl_tabBtnLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_tabBtnLayoutSubviews) orig_tabBtnLayoutSubviews(self, _cmd);
     wcl_adjustTabButton(self, nil);
 }
 
-static void __attribute__((unused)) wcl_mmTabBtnLayoutSubviews(UIView *self, SEL _cmd) {
+static void wcl_mmTabBtnLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_mmTabBtnLayoutSubviews) orig_mmTabBtnLayoutSubviews(self, _cmd);
     wcl_adjustTabButton(self, nil);
 }
@@ -1722,7 +1723,7 @@ static void wcl_setupTabTools(UIView *tabView) {
     }];
 }
 
-static void wcl_applyTabFrostedBar(UIView *tabView) {
+static void __attribute__((unused)) wcl_applyTabFrostedBar(UIView *tabView) {
     if (!tabView || CGRectIsEmpty(tabView.bounds)) return;
     wcl_setupTabTools(tabView);
 
@@ -1832,7 +1833,51 @@ static void wcl_applyTabFrostedBar(UIView *tabView) {
     }
 }
 
-static void __attribute__((unused)) wcl_tabLayoutSubviews(UIView *self, SEL _cmd) {
+
+// 透明底栏备用实现：仅供需要纯透明模式时使用；当前主效果使用悬浮磨砂玻璃底栏。
+static void __attribute__((unused)) wcl_applyTabTransparentBar(UIView *tabView) {
+    if (!tabView || CGRectIsEmpty(tabView.bounds)) return;
+    BOOL on = gPrefs.masterEnabled;
+    wcl_setBgClearedByUs(tabView, on);
+    tabView.opaque = !on;
+    if ([tabView isKindOfClass:[UITabBar class]]) {
+        UITabBar *tb = (UITabBar *)tabView;
+        tb.translucent = YES;
+        if (on) {
+            tb.backgroundColor = [UIColor clearColor];
+            tb.backgroundImage = wcl_clearImage();
+            tb.shadowImage = wcl_clearImage();
+            if (@available(iOS 13.0, *)) {
+                UITabBarAppearance *appearance = [[UITabBarAppearance alloc] init];
+                [appearance configureWithTransparentBackground];
+                appearance.backgroundColor = [UIColor clearColor];
+                appearance.shadowColor = [UIColor clearColor];
+                tb.standardAppearance = appearance;
+                if (@available(iOS 15.0, *)) tb.scrollEdgeAppearance = appearance;
+            }
+        }
+    }
+    UIView *parent = tabView.superview;
+    for (int level = 0; on && parent && level < 2; level++, parent = parent.superview) {
+        if (CGRectGetHeight(parent.bounds) <= 110.0) {
+            wcl_setBgClearedByUs(parent, YES);
+            parent.opaque = NO;
+        }
+    }
+    for (UIView *sub in tabView.subviews) {
+        if (sub.tag == kWCLTabFrostTag) { sub.hidden = YES; continue; }
+        NSString *cls = NSStringFromClass([sub class]);
+        BOOL backgroundOnly = [cls containsString:@"BarBackground"] ||
+                              [cls containsString:@"Backdrop"] ||
+                              [cls containsString:@"VisualEffect"] ||
+                              [cls containsString:@"Background"] ||
+                              [cls containsString:@"Separator"] ||
+                              [cls containsString:@"Shadow"];
+        if (backgroundOnly) wcl_setViewHiddenByUs(sub, on);
+    }
+}
+
+static void wcl_tabLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_tabLayoutSubviews) orig_tabLayoutSubviews(self, _cmd);
     if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1840,8 +1885,16 @@ static void __attribute__((unused)) wcl_tabLayoutSubviews(UIView *self, SEL _cmd
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void __attribute__((unused)) wcl_mmTabLayoutSubviews(UIView *self, SEL _cmd) {
+static void wcl_mmTabLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_mmTabLayoutSubviews) orig_mmTabLayoutSubviews(self, _cmd);
+    if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
+    objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    wcl_applyTabFrostedBar(self);
+    objc_setAssociatedObject(self, &kWCLTabBusyKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void wcl_wcTabLayoutSubviews(UIView *self, SEL _cmd) {
+    if (orig_wcTabLayoutSubviews) orig_wcTabLayoutSubviews(self, _cmd);
     if ([objc_getAssociatedObject(self, &kWCLTabBusyKey) boolValue]) return;
     objc_setAssociatedObject(self, &kWCLTabBusyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     wcl_applyTabFrostedBar(self);
@@ -2458,10 +2511,11 @@ static void wcl_clearInputBgRecursive(UIView *container, UIView *rootBar, int de
                 ([sub isKindOfClass:[UIImageView class]] && isFullWidth) ||
                 (isFullWidth && CGRectGetHeight(rectInRoot) >= 1.0 && ![sub isKindOfClass:[UILabel class]])) {
                 wcl_setViewHiddenByUs(sub, clearBg);
-                continue;
+                if (clearBg) continue;
             }
-        } else {
-            if (isFullWidth || isExplicitBg) {
+        }
+        if (isFullWidth || isExplicitBg || hasInteractive || sub.subviews.count > 0) {
+            if (hasInteractive || isFullWidth || isExplicitBg) {
                 wcl_setBgClearedByUs(sub, clearBg);
                 sub.opaque = !clearBg;
                 wcl_clearLayersInView(sub, rootW, 40.0, YES, clearBg);
@@ -2526,18 +2580,14 @@ static void wcl_processChatInputBar(UIView *barView) {
         wcl_clearLayersInView(barView, CGRectGetWidth(barView.bounds), 40.0, YES, clearBg);
 
         UIView *sup = barView.superview;
-        for (int level = 0; level < 2 && sup; level++) {
-            if (CGRectGetHeight(sup.bounds) <= 175.0) {
-                NSString *supCls = NSStringFromClass([sup class]);
-                if ([supCls containsString:@"InputTool"] || [supCls containsString:@"ToolViewBar"] ||
-                    [supCls containsString:@"BottomBar"] || [supCls containsString:@"ChatBar"]) {
-                    wcl_setBgClearedByUs(sup, clearBg);
-                    sup.opaque = !clearBg;
-                    sup.clipsToBounds = NO;
-                    wcl_clearLayersInView(sup, CGRectGetWidth(sup.bounds), 40.0, YES, clearBg);
-                }
+        for (int level = 0; level < 3 && sup; level++, sup = sup.superview) {
+            if (CGRectGetHeight(sup.bounds) <= 190.0 &&
+                CGRectGetWidth(sup.bounds) >= CGRectGetWidth(barView.bounds) * 0.65) {
+                wcl_setBgClearedByUs(sup, clearBg);
+                sup.opaque = !clearBg;
+                sup.clipsToBounds = NO;
+                wcl_clearLayersInView(sup, CGRectGetWidth(sup.bounds), 48.0, YES, clearBg);
             }
-            sup = sup.superview;
         }
     }
 
@@ -2576,6 +2626,9 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_growLayout) orig_growLayout(self, _cmd);
     if (CGRectIsEmpty(self.bounds)) return;
     wcl_setupInputObserver(self);
+    self.backgroundColor = [UIColor clearColor];
+    self.opaque = NO;
+    self.layer.backgroundColor = [UIColor clearColor].CGColor;
 
     WCLLiquidCapsuleView *glass = (WCLLiquidCapsuleView *)[self viewWithTag:kWCLInputGlassTag];
     BOOL clearBg = (gPrefs.masterEnabled && gPrefs.inputHideBg);
@@ -2585,6 +2638,9 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
         if (sub.tag == kWCLInputGlassTag) continue;
         if ([sub isKindOfClass:[UITextView class]] || [sub isKindOfClass:[UITextField class]]) {
             wcl_setBgClearedByUs(sub, enabled || clearBg);
+            sub.backgroundColor = [UIColor clearColor];
+            sub.opaque = NO;
+            sub.layer.backgroundColor = [UIColor clearColor].CGColor;
             continue;
         }
         if ([sub isKindOfClass:[UILabel class]] || [sub isKindOfClass:[UIControl class]]) continue;
@@ -3339,8 +3395,24 @@ __attribute__((constructor))
 static void wcl_initHooks(void) {
     wcl_loadPrefs();
 
-    // 1. 微信主页底栏：按要求完全保留微信原生样式，不安装任何底栏/图标 Hook。
-    // 不隐藏原生背景、不改变文字、不缩放或移动图标，也不插入悬浮磨砂层。
+    // 1. 微信主页底栏：透明原生背景 + 悬浮磨砂玻璃胶囊；保留微信原生图标、文字和点击区域。
+    wcl_hookVoidNoArgMethod("UITabBar", @selector(layoutSubviews), (IMP)wcl_tabLayoutSubviews, (IMP *)&orig_tabLayoutSubviews);
+    Class mmTabCls = NSClassFromString(@"MMTabBar");
+    if (mmTabCls && wcl_classDefinesOwnMethod(mmTabCls, @selector(layoutSubviews))) {
+        wcl_hookVoidNoArgMethod("MMTabBar", @selector(layoutSubviews), (IMP)wcl_mmTabLayoutSubviews, (IMP *)&orig_mmTabLayoutSubviews);
+    }
+    // 某些微信构建使用 WCTabBarView；仅在 MMTabBar 不存在时启用备用类名，避免重复 Hook。
+    if (!mmTabCls && NSClassFromString(@"WCTabBarView")) {
+        wcl_hookVoidNoArgMethod("WCTabBarView", @selector(layoutSubviews), (IMP)wcl_wcTabLayoutSubviews, (IMP *)&orig_wcTabLayoutSubviews);
+    }
+    Class tabButtonCls = NSClassFromString(@"UITabBarButton");
+    if (tabButtonCls) {
+        wcl_hookVoidNoArgMethod("UITabBarButton", @selector(layoutSubviews), (IMP)wcl_tabBtnLayoutSubviews, (IMP *)&orig_tabBtnLayoutSubviews);
+    }
+    Class mmTabItemCls = NSClassFromString(@"MMTabBarItemView");
+    if (mmTabItemCls) {
+        wcl_hookVoidNoArgMethod("MMTabBarItemView", @selector(layoutSubviews), (IMP)wcl_mmTabBtnLayoutSubviews, (IMP *)&orig_mmTabBtnLayoutSubviews);
+    }
 
     // 2. 主页 Tab 控制器（全局背景 + 顶栏渐变）
     Class mainVC = NSClassFromString(@"NewMainFrameViewController");
