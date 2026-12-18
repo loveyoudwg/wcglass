@@ -680,3 +680,112 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
 
     // 仅隐藏底图本身，避免误伤挂在 bgImg 内部的子视图文字
     if (bgImg.subviews.count == 0) {
+        if (bgImg.alpha != 0.0) bgImg.alpha = 0.0;
+    } else {
+        if (bgImg.image != nil) bgImg.image = nil;
+        bgImg.backgroundColor = [UIColor clearColor];
+    }
+
+    if (!glass) {
+        glass = [[WCLiquidGlassView alloc] initWithFrame:bgImg.frame];
+        glass.tag = kWCLBubbleGlassTag;
+        glass.enableShadow = YES;
+        [container insertSubview:glass belowSubview:bgImg];
+    }
+    if (glass.hidden) glass.hidden = NO;
+
+    CGFloat alpha = wcl_float(kWCLBubbleAlphaKey, 0.14);
+    CGFloat refract = wcl_float(kWCLBubbleRefractKey, 0.80);
+    CGFloat radius = wcl_float(kWCLBubbleRadiusKey, 18.0);
+    BOOL isOutgoing = CGRectGetMidX(bgImg.frame) > (CGRectGetWidth(container.bounds) * 0.5);
+    NSInteger colorIdx = wcl_int(isOutgoing ? kWCLBubbleOutColorKey : kWCLBubbleInColorKey, 0);
+
+    glass.glassTintColor = wcl_presetColor(colorIdx, isOutgoing, alpha);
+    glass.refractionStrength = refract;
+
+    if (!CGRectEqualToRect(glass.frame, bgImg.frame) || glass.glassCornerRadius != radius) {
+        glass.frame = bgImg.frame;
+        glass.glassCornerRadius = radius;
+        [glass setNeedsLayout];
+    }
+}
+
+static void wcl_msgLayoutSubviews(UIView *self, SEL _cmd) {
+    if (orig_msgLayoutSubviews) orig_msgLayoutSubviews(self, _cmd);
+    wcl_updateBubbleGlass(self);
+}
+
+static void wcl_msgLayoutContent(UIView *self, SEL _cmd) {
+    if (orig_msgLayoutContent) orig_msgLayoutContent(self, _cmd);
+    wcl_updateBubbleGlass(self);
+}
+
+#pragma mark - 4. 微信原生设置页入口 (NewSettingViewController)
+
+static void (*orig_reloadTableData)(id, SEL) = NULL;
+
+static void wcl_openSettingsFromWeChat(id self, SEL _cmd) {
+    UIViewController *vc = (UIViewController *)self;
+    WCLGlassSettingsViewController *settingsVC = [WCLGlassSettingsViewController new];
+    if (vc.navigationController) {
+        [vc.navigationController pushViewController:settingsVC animated:YES];
+    } else {
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settingsVC];
+        [vc presentViewController:nav animated:YES completion:nil];
+    }
+}
+
+static void wcl_reloadTableData(id self, SEL _cmd) {
+    if (orig_reloadTableData) orig_reloadTableData(self, _cmd);
+
+    Ivar mgrIvar = class_getInstanceVariable([self class], "m_tableViewMgr");
+    if (!mgrIvar) return;
+    id tableMgr = object_getIvar(self, mgrIvar);
+    if (!tableMgr) return;
+
+    Class secCls = NSClassFromString(@"WCTableViewSectionManager");
+    Class cellCls = NSClassFromString(@"WCTableViewCellManager");
+    if (!secCls || !cellCls) return;
+
+    SEL secSel = NSSelectorFromString(@"defaultSection");
+    SEL cellSel = NSSelectorFromString(@"normalCellForSel:target:title:");
+    SEL addCellSel = NSSelectorFromString(@"addCell:");
+    SEL insertSecSel = NSSelectorFromString(@"insertSection:At:");
+
+    if ([secCls respondsToSelector:secSel] && [cellCls respondsToSelector:cellSel] && [tableMgr respondsToSelector:insertSecSel]) {
+        id section = ((id (*)(id, SEL))objc_msgSend)(secCls, secSel);
+        id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃设置");
+        if (section && cell && [section respondsToSelector:addCellSel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(section, addCellSel, cell);
+            ((void (*)(id, SEL, id, NSUInteger))objc_msgSend)(tableMgr, insertSecSel, section, 0);
+        }
+    }
+}
+
+#pragma mark - Constructor
+
+static void wcl_hookMethod(const char *clsName, SEL sel, IMP newImp, IMP *origOut) {
+    Class cls = NSClassFromString([NSString stringWithUTF8String:clsName]);
+    if (!cls) return;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return;
+    if (origOut) *origOut = method_getImplementation(m);
+    if (!class_addMethod(cls, sel, newImp, method_getTypeEncoding(m))) {
+        method_setImplementation(m, newImp);
+    }
+}
+
+__attribute__((constructor))
+static void wcl_initHooks(void) {
+    wcl_hookMethod("CommonMessageCellView", @selector(layoutSubviews), (IMP)wcl_msgLayoutSubviews, (IMP *)&orig_msgLayoutSubviews);
+    wcl_hookMethod("CommonMessageCellView", NSSelectorFromString(@"layoutContentView"), (IMP)wcl_msgLayoutContent, (IMP *)&orig_msgLayoutContent);
+
+    wcl_hookMethod("MMInputToolView", @selector(layoutSubviews), (IMP)wcl_inputToolLayoutSubviews, (IMP *)&orig_inputToolLayout);
+    wcl_hookMethod("MMGrowTextView", @selector(layoutSubviews), (IMP)wcl_growLayoutSubviews, (IMP *)&orig_growLayout);
+
+    Class settingCls = NSClassFromString(@"NewSettingViewController");
+    if (settingCls) {
+        class_addMethod(settingCls, @selector(wcl_openSettingsFromWeChat), (IMP)wcl_openSettingsFromWeChat, "v@:");
+        wcl_hookMethod("NewSettingViewController", NSSelectorFromString(@"reloadTableData"), (IMP)wcl_reloadTableData, (IMP *)&orig_reloadTableData);
+    }
+}
