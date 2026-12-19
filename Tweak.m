@@ -5,7 +5,7 @@
 #import <math.h>
 #import <stdlib.h>
 
-// LiquidGlass 3.1 — 悬浮椭圆底栏 (底栏原背景彻底透明 + 顶栏遮罩透明)，保留其余全部功能。
+// LiquidGlass 3.1 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明)，保留其余全部功能。
 
 #pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
@@ -1764,7 +1764,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 @end
 
-#pragma mark - 1. 微信主页底栏 (WCDFloatingTabBarView 悬浮椭圆 + 原背景透明 + 跟随滑块)
+#pragma mark - 1. 微信主页底栏 (WCDFloatingTabBarView 悬浮椭圆 + 原背景透明 + 修复双排底栏)
 
 @interface WCLActionHelper : NSObject
 + (instancetype)shared;
@@ -2043,12 +2043,12 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         [self sendSubviewToBack:floatingView];
     }
 
-    // 4. 严格分开统计系统按钮与微信自定义按钮，避免重复计数
+    // 4. 严格分开统计系统按钮与微信自定义按钮，避免重复显示两排文字/图标
     NSInteger itemCount = (NSInteger)self.items.count;
     NSMutableArray<UIView *> *sysButtons = [NSMutableArray array];
     NSMutableArray<UIView *> *customButtons = [NSMutableArray array];
     for (UIView *subview in self.subviews) {
-        if (subview.tag == kWCDFloatingBarTag || subview.hidden) continue;
+        if (subview.tag == kWCDFloatingBarTag) continue;
         NSString *clsName = NSStringFromClass([subview class]);
         if ([clsName isEqualToString:@"UITabBarButton"]) {
             [sysButtons addObject:subview];
@@ -2057,20 +2057,46 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         }
     }
 
-    NSArray<UIView *> *targetGroup = nil;
-    if ((NSInteger)customButtons.count == itemCount) {
-        targetGroup = customButtons;
-    } else if ((NSInteger)sysButtons.count == itemCount) {
-        targetGroup = sysButtons;
-    }
+    NSComparator sortByX = ^NSComparisonResult(UIView *v1, UIView *v2) {
+        return [@(CGRectGetMinX(v1.frame)) compare:@(CGRectGetMinX(v2.frame))];
+    };
 
-    if (targetGroup.count > 0) {
-        NSArray<UIView *> *sortedButtons = [targetGroup sortedArrayUsingComparator:^NSComparisonResult(UIView *v1, UIView *v2) {
-            return [@(CGRectGetMinX(v1.frame)) compare:@(CGRectGetMinX(v2.frame))];
-        }];
+    // 如果微信自定义按钮和系统按钮同时存在：只显示微信自定义按钮，隐藏系统按钮内部多余文字/图标（保留点击区域）
+    if ((NSInteger)customButtons.count == itemCount && itemCount > 0) {
+        NSArray<UIView *> *sortedCustom = [customButtons sortedArrayUsingComparator:sortByX];
+        NSArray<UIView *> *sortedSys = [sysButtons sortedArrayUsingComparator:sortByX];
         CGFloat itemWidth = CGRectGetWidth(pillFrame) / (CGFloat)itemCount;
-        for (NSUInteger i = 0; i < sortedButtons.count; i++) {
-            UIView *btn = sortedButtons[i];
+
+        for (NSUInteger i = 0; i < sortedCustom.count; i++) {
+            UIView *btn = sortedCustom[i];
+            CGRect targetBtnFrame = CGRectMake(CGRectGetMinX(pillFrame) + i * itemWidth,
+                                               CGRectGetMinY(pillFrame),
+                                               itemWidth,
+                                               barHeight);
+            if (!CGRectEqualToRect(btn.frame, targetBtnFrame)) {
+                btn.frame = targetBtnFrame;
+            }
+        }
+        for (NSUInteger i = 0; i < sortedSys.count; i++) {
+            UIView *sysBtn = sortedSys[i];
+            if ((NSInteger)sortedSys.count == itemCount) {
+                CGRect targetBtnFrame = CGRectMake(CGRectGetMinX(pillFrame) + i * itemWidth,
+                                                   CGRectGetMinY(pillFrame),
+                                                   itemWidth,
+                                                   barHeight);
+                if (!CGRectEqualToRect(sysBtn.frame, targetBtnFrame)) {
+                    sysBtn.frame = targetBtnFrame;
+                }
+            }
+            for (UIView *child in sysBtn.subviews) {
+                if (!child.hidden) child.hidden = YES;
+            }
+        }
+    } else if ((NSInteger)sysButtons.count == itemCount && itemCount > 0) {
+        NSArray<UIView *> *sortedSys = [sysButtons sortedArrayUsingComparator:sortByX];
+        CGFloat itemWidth = CGRectGetWidth(pillFrame) / (CGFloat)itemCount;
+        for (NSUInteger i = 0; i < sortedSys.count; i++) {
+            UIView *btn = sortedSys[i];
             CGRect targetBtnFrame = CGRectMake(CGRectGetMinX(pillFrame) + i * itemWidth,
                                                CGRectGetMinY(pillFrame),
                                                itemWidth,
@@ -4306,7 +4332,7 @@ static void wcl_initHooks(void) {
     @autoreleasepool {
         wcl_loadPrefs();
 
-        // 1. 微信主页底栏 (WCDFloatingTabBarView 悬浮椭圆 + 原背景透明 + 跟随滑块)
+        // 1. 微信主页底栏 (WCDFloatingTabBarView 悬浮椭圆 + 原背景透明 + 修复双排底栏)
         Class tabBarClass = [UITabBar class];
         WCDSwizzleInstanceMethod(tabBarClass, @selector(layoutSubviews), @selector(wcd_layoutSubviews));
         WCDSwizzleInstanceMethod(tabBarClass, @selector(setSelectedItem:), @selector(wcd_setSelectedItem:));
