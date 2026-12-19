@@ -4214,18 +4214,36 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
             target.size.width -= 3.0;
         }
     }
-// 分段气泡将拼接侧拉满至容器边缘，消除 cell 之间的 1pt 物理缝隙
-    if (segMode == WCLBubbleSegmentTop || segMode == WCLBubbleSegmentMiddle) {
-        CGFloat containerH = CGRectGetHeight(container.bounds);
-        if (containerH > CGRectGetMaxY(target)) {
-            target.size.height = containerH - target.origin.y;
+// 分段气泡直接对齐到外层 UITableViewCell 的真实上下边界，彻底消除 cell 间的细缝
+    if (segMode != WCLBubbleSegmentSingle) {
+        wcl_setClipsToBoundsByUs(container, NO);
+        if (cellView != container) wcl_setClipsToBoundsByUs(cellView, NO);
+
+        UIView *rowCell = cellView;
+        while (rowCell && ![rowCell isKindOfClass:[UITableViewCell class]]) {
+            rowCell = rowCell.superview;
         }
-    }
-    if (segMode == WCLBubbleSegmentBottom || segMode == WCLBubbleSegmentMiddle) {
-        if (target.origin.y > 0.0) {
-            target.size.height += target.origin.y;
-            target.origin.y = 0.0;
+        CGRect rowInContainer = rowCell
+            ? [rowCell convertRect:rowCell.bounds toView:container]
+            : container.bounds;
+        CGFloat px = 1.0 / MAX([UIScreen mainScreen].scale, 2.0);
+
+        if (segMode == WCLBubbleSegmentTop || segMode == WCLBubbleSegmentMiddle) {
+            CGFloat bottomEdge = ceil(CGRectGetMaxY(rowInContainer) / px) * px;
+            if (bottomEdge > CGRectGetMaxY(target)) {
+                target.size.height = bottomEdge - target.origin.y;
+            }
         }
+        if (segMode == WCLBubbleSegmentBottom || segMode == WCLBubbleSegmentMiddle) {
+            CGFloat topEdge = floor(CGRectGetMinY(rowInContainer) / px) * px;
+            if (target.origin.y > topEdge) {
+                target.size.height += (target.origin.y - topEdge);
+                target.origin.y = topEdge;
+            }
+        }
+    } else {
+        wcl_restoreClipsToBoundsByUs(container);
+        if (cellView != container) wcl_restoreClipsToBoundsByUs(cellView);
     }
     if (!CGRectEqualToRect(glass.frame, target)) {
         glass.frame = target;
