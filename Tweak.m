@@ -5,7 +5,7 @@
 #import <math.h>
 #import <stdlib.h>
 
-// LiquidGlass 3.1 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明)，保留其余全部功能。
+// LiquidGlass 3.2 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明)，保留其余全部功能。
 
 #pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
@@ -838,7 +838,6 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 @property (nonatomic, strong) CAGradientLayer *topGlossLayer;
 @property (nonatomic, strong) CAGradientLayer *bottomShadeLayer;
 @property (nonatomic, strong) CAShapeLayer *cornerGlossLayer;
-@property (nonatomic, strong) CAShapeLayer *outerRimLayer;
 
 @property (nonatomic, assign) BOOL capsuleMode;
 @property (nonatomic, assign) CGFloat maxCornerRadius;
@@ -893,9 +892,10 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         _appliedShadow = NO;
         _filtersPrepared = NO;
 
+        // 统一使用 Circular 圆角曲线，确保两行气泡拐角与投影路径严丝合缝
         _clipLayer = [CALayer layer];
         _clipLayer.masksToBounds = YES;
-        _clipLayer.cornerCurve = kCACornerCurveContinuous;
+        _clipLayer.cornerCurve = kCACornerCurveCircular;
         [self.layer addSublayer:_clipLayer];
 
         Class backdropCls = NSClassFromString(@"CABackdropLayer");
@@ -904,7 +904,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
                 CALayer *bd = [[backdropCls alloc] init];
                 if ([bd isKindOfClass:[CALayer class]]) {
                     bd.masksToBounds = YES;
-                    bd.cornerCurve = kCACornerCurveContinuous;
+                    bd.cornerCurve = kCACornerCurveCircular;
                     bd.allowsEdgeAntialiasing = YES;
                     bd.rasterizationScale = 1.0;
                     @try { [bd setValue:@(1.0) forKey:@"scale"]; } @catch (NSException *e) {}
@@ -920,7 +920,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
             UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
             _fallbackBlurView = [[UIVisualEffectView alloc] initWithEffect:blur];
             _fallbackBlurView.clipsToBounds = YES;
-            _fallbackBlurView.layer.cornerCurve = kCACornerCurveContinuous;
+            _fallbackBlurView.layer.cornerCurve = kCACornerCurveCircular;
             [self addSubview:_fallbackBlurView];
             [_clipLayer removeFromSuperlayer];
             [_fallbackBlurView.contentView.layer addSublayer:_clipLayer];
@@ -936,25 +936,21 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         _topGlossLayer.endPoint = CGPointMake(0.5, 0.50);
         [_clipLayer addSublayer:_topGlossLayer];
 
-        // 底部极淡的立体承托阴影（非硬边）
+        // 底部极淡的立体承托阴影
         _bottomShadeLayer = [CAGradientLayer layer];
         _bottomShadeLayer.locations = @[@0.0, @0.78, @1.0];
         _bottomShadeLayer.startPoint = CGPointMake(0.5, 0.65);
         _bottomShadeLayer.endPoint = CGPointMake(0.5, 1.0);
         [_clipLayer addSublayer:_bottomShadeLayer];
 
-        // 左右圆角弧面的柔和月牙高光（还原参考图两侧白色羽化反光）
+        // 左右圆角弧面的柔和月牙高光
         _cornerGlossLayer = [CAShapeLayer layer];
         _cornerGlossLayer.fillColor = [UIColor clearColor].CGColor;
         _cornerGlossLayer.lineCap = kCALineCapRound;
         _cornerGlossLayer.shadowColor = [UIColor whiteColor].CGColor;
         _cornerGlossLayer.shadowOffset = CGSizeZero;
+        _cornerGlossLayer.contentsScale = [UIScreen mainScreen].scale;
         [_clipLayer addSublayer:_cornerGlossLayer];
-
-        // 单层极细外轮廓（消除双层气泡感）
-        _outerRimLayer = [CAShapeLayer layer];
-        _outerRimLayer.fillColor = [UIColor clearColor].CGColor;
-        [_clipLayer addSublayer:_outerRimLayer];
 
         [self refreshOpticalLayers];
     }
@@ -1006,17 +1002,16 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         (id)[UIColor colorWithWhite:0.0 alpha:botShade].CGColor
     ];
 
-    // 两侧月牙高光：高羽化半径，柔和不生硬
     self.cornerGlossLayer.strokeColor = [UIColor colorWithWhite:1.0 alpha:arcAlpha].CGColor;
     self.cornerGlossLayer.lineWidth = 2.0;
     self.cornerGlossLayer.shadowOpacity = (float)MIN(1.0, (dark ? 0.55 : 0.95) * r);
     self.cornerGlossLayer.shadowRadius = 3.0;
 
-    // 单层极细外轮廓（浅色用柔和微灰白边，深色用微亮白边）
-    self.outerRimLayer.strokeColor = dark
+    // 直接使用 clipLayer 原生边框，彻底消除两行气泡拐角处的双层错位边
+    self.clipLayer.borderColor = dark
         ? [UIColor colorWithWhite:1.0 alpha:0.24].CGColor
         : [UIColor colorWithWhite:0.72 alpha:0.55].CGColor;
-    self.outerRimLayer.lineWidth = 1.5 / scale;
+    self.clipLayer.borderWidth = 1.5 / scale;
 
     if (self.enableShadow) {
         self.layer.shadowOpacity = dark ? 0.28f : 0.10f;
@@ -1169,7 +1164,6 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         CGFloat arcR = MAX(4.0, radius - 2.5);
         UIBezierPath *glossPath = [UIBezierPath bezierPath];
         if (radius >= 8.0 && w >= radius * 2.0) {
-            // 左上弧光 (约 202° ~ 248°)
             CGPoint leftCenter = CGPointMake(radius, radius);
             [glossPath moveToPoint:CGPointMake(leftCenter.x + arcR * cos(M_PI * 1.12),
                                                leftCenter.y + arcR * sin(M_PI * 1.12))];
@@ -1178,7 +1172,6 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
                              startAngle:(CGFloat)(M_PI * 1.12)
                                endAngle:(CGFloat)(M_PI * 1.38)
                               clockwise:YES];
-            // 右上弧光 (约 292° ~ 338°)
             CGPoint rightCenter = CGPointMake(w - radius, radius);
             [glossPath moveToPoint:CGPointMake(rightCenter.x + arcR * cos(M_PI * 1.62),
                                                rightCenter.y + arcR * sin(M_PI * 1.62))];
@@ -1189,14 +1182,6 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
                               clockwise:YES];
         }
         self.cornerGlossLayer.path = glossPath.CGPath;
-
-        // 单层极细外轮廓
-        self.outerRimLayer.frame = self.clipLayer.bounds;
-        CGFloat rimInset = self.outerRimLayer.lineWidth * 0.5;
-        CGRect rimRect = CGRectInset(self.clipLayer.bounds, rimInset, rimInset);
-        if (!CGRectIsEmpty(rimRect)) {
-            self.outerRimLayer.path = [UIBezierPath bezierPathWithRoundedRect:rimRect cornerRadius:MAX(0, radius - rimInset)].CGPath;
-        }
 
         if (self.enableShadow && radius > 0.0) {
             self.layer.shadowColor = [UIColor blackColor].CGColor;
@@ -1687,7 +1672,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 @end
 
-// --- Main Page: 液态玻璃 3.1 ---
+// --- Main Page: 液态玻璃 3.2 ---
 @interface WCLGlassSettingsViewController : WCLSettingsBaseVC
 @end
 
@@ -1731,7 +1716,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 - (void)wcl_resetTapped {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"恢复默认参数"
-                                                                   message:@"将恢复为「液态玻璃 3.1」默认配色与滑块数值。"
+                                                                   message:@"将恢复为「液态玻璃 3.2」默认配色与滑块数值。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"重置" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
