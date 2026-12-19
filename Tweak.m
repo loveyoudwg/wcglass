@@ -3,7 +3,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 
-#pragma mark - 液态玻璃 / 毛玻璃底栏背景视图 (含外边框与选中滑块)
+#pragma mark - 液态玻璃 / 毛玻璃底栏背景视图 (高辨识度椭圆轮廓 + 选中滑块)
 
 @interface WCDTabBarGlassView : UIView
 @property (nonatomic, strong) UIVisualEffectView *blurView;
@@ -30,7 +30,7 @@
         _selectedIndex = 0;
         _itemCount = 4;
 
-        // 动态检测 iOS 26+ 原生 UIGlassEffect，iOS 16~18 自动回退到系统毛玻璃
+        // 优先检测 iOS 26+ 原生 UIGlassEffect，iOS 16~18 自动回退到系统毛玻璃
         UIVisualEffect *effect = nil;
         Class glassEffectClass = NSClassFromString(@"UIGlassEffect");
         SEL effectSel = NSSelectorFromString(@"effectWithStyle:");
@@ -39,7 +39,7 @@
             self.usesNativeGlassEffect = (effect != nil);
         }
         if (!effect) {
-            effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial];
+            effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
             self.usesNativeGlassEffect = NO;
         }
 
@@ -48,6 +48,7 @@
         _blurView.layer.cornerCurve = kCACornerCurveContinuous;
         [self addSubview:_blurView];
 
+        // 磨砂底色层（降低透明度，让外侧椭圆清晰显现）
         _tintOverlay = [[UIView alloc] initWithFrame:CGRectZero];
         _tintOverlay.userInteractionEnabled = NO;
         [_blurView.contentView addSubview:_tintOverlay];
@@ -58,13 +59,12 @@
         _selectionIndicator.layer.cornerCurve = kCACornerCurveContinuous;
         [_blurView.contentView addSubview:_selectionIndicator];
 
-        // 外边框图层（置于最上层，防止被毛玻璃遮挡）
+        // 外椭圆边框图层（置于最上层）
         _borderLayer = [CAShapeLayer layer];
         _borderLayer.fillColor = [UIColor clearColor].CGColor;
         _borderLayer.zPosition = 100;
         [self.layer addSublayer:_borderLayer];
 
-        // 适配 iOS 16 / iOS 17+ 深浅色切换监听
         if (@available(iOS 17.0, *)) {
             __weak typeof(self) weakSelf = self;
             [self registerForTraitChanges:@[[UITraitUserInterfaceStyle class]]
@@ -91,7 +91,7 @@
         self.blurView.layer.cornerRadius = radius;
     }
 
-    // 绘制清晰的外边框路径（向内收缩 0.5pt 避免边缘被截断）
+    // 清晰的外椭圆描边路径
     CGRect borderRect = CGRectInset(self.bounds, 0.5, 0.5);
     UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:borderRect cornerRadius:MAX(0, radius - 0.5)];
     self.borderLayer.frame = self.bounds;
@@ -102,7 +102,6 @@
     UIBezierPath *shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:radius];
     self.layer.shadowPath = shadowPath.CGPath;
 
-    // 同步滑块位置
     [self updateIndicatorForIndex:self.selectedIndex count:self.itemCount animated:NO];
 }
 
@@ -158,32 +157,28 @@
 - (void)updateGlassAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    // 底栏整体半透明底色
-    if (!self.usesNativeGlassEffect) {
-        self.tintOverlay.backgroundColor = isDark
-            ? [UIColor colorWithWhite:0.12 alpha:0.35]
-            : [UIColor colorWithWhite:0.96 alpha:0.45];
-    } else {
-        self.tintOverlay.backgroundColor = [UIColor clearColor];
-    }
+    // 降低透明度：无论是否为原生玻璃，都叠加明显的磨砂灰底色，确保外侧椭圆清晰可见
+    self.tintOverlay.backgroundColor = isDark
+        ? [UIColor colorWithWhite:0.16 alpha:0.78]
+        : [UIColor colorWithWhite:0.86 alpha:0.72];
 
-    // 清晰可见的胶囊外边框
+    // 外椭圆描边：浅色模式下改用微暗灰描边（避免纯白边框在白底上隐身）
     self.borderLayer.strokeColor = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.25].CGColor
-        : [UIColor colorWithWhite:1.0 alpha:0.85].CGColor;
+        ? [UIColor colorWithWhite:1.0 alpha:0.28].CGColor
+        : [UIColor colorWithWhite:0.0 alpha:0.12].CGColor;
 
-    // 悬浮底栏整体外投影
+    // 强化悬浮外投影，突出椭圆立体感
     self.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.layer.shadowOpacity = isDark ? 0.40f : 0.16f;
-    self.layer.shadowRadius = 14.0;
+    self.layer.shadowOpacity = isDark ? 0.45f : 0.22f;
+    self.layer.shadowRadius = 16.0;
     self.layer.shadowOffset = CGSizeMake(0, 6);
 
-    // 选中跟随滑块（阴影胶囊）外观
+    // 选中跟随阴影胶囊
     self.selectionIndicator.backgroundColor = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.16]
-        : [UIColor colorWithWhite:0.0 alpha:0.08];
+        ? [UIColor colorWithWhite:1.0 alpha:0.18]
+        : [UIColor colorWithWhite:0.0 alpha:0.10];
     self.selectionIndicator.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.selectionIndicator.layer.shadowOpacity = isDark ? 0.28f : 0.10f;
+    self.selectionIndicator.layer.shadowOpacity = isDark ? 0.30f : 0.12f;
     self.selectionIndicator.layer.shadowRadius = 6.0;
     self.selectionIndicator.layer.shadowOffset = CGSizeMake(0, 2);
 }
@@ -222,7 +217,7 @@ static void wcd_MMTabBar_layoutSubviews(UITabBar *self, SEL _cmd) {
         }
     }
 
-    // 获取或创建液态玻璃底栏视图
+    // 获取或创建悬浮椭圆底栏视图
     WCDTabBarGlassView *glassView = (WCDTabBarGlassView *)[self viewWithTag:kWCDTabBarGlassTag];
     if (!glassView) {
         glassView = [[WCDTabBarGlassView alloc] initWithFrame:CGRectZero];
@@ -230,7 +225,6 @@ static void wcd_MMTabBar_layoutSubviews(UITabBar *self, SEL _cmd) {
         [self insertSubview:glassView atIndex:0];
     }
 
-    // 悬浮胶囊尺寸（贴合参考图比例）
     CGFloat bottomInset = self.safeAreaInsets.bottom;
     CGFloat barHeight = 58.0;
     CGFloat horizontalMargin = 16.0;
@@ -269,7 +263,6 @@ static void wcd_MMTabBar_layoutSubviews(UITabBar *self, SEL _cmd) {
         }
     }
 
-    // 布局时同步选中滑块位置（无动画，防止初始跳动）
     [glassView updateIndicatorForIndex:wcd_currentSelectedIndex(self) count:count animated:NO];
 }
 
@@ -278,7 +271,6 @@ static void wcd_MMTabBar_setSelectedItem(UITabBar *self, SEL _cmd, UITabBarItem 
         orig_MMTabBar_setSelectedItem(self, _cmd, selectedItem);
     }
 
-    // 切换 Tab 时，选中阴影胶囊平滑弹性滑动
     WCDTabBarGlassView *glassView = (WCDTabBarGlassView *)[self viewWithTag:kWCDTabBarGlassTag];
     if (glassView) {
         NSInteger count = (NSInteger)self.items.count;
