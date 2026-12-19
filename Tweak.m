@@ -1764,7 +1764,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 @end
 
-#pragma mark - 1. 微信主页底栏 (WCDFloatingTabBarView 悬浮椭圆 + 原背景透明 + 修复双排底栏)
+#pragma mark - 1. 微信主页底栏 (高通透液态玻璃胶囊 + 果冻透镜滑块)
 
 @interface WCLActionHelper : NSObject
 + (instancetype)shared;
@@ -1790,10 +1790,9 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 @end
 
 @interface WCDFloatingTabBarView : UIView
-@property (nonatomic, strong) UIVisualEffectView *blurView;
-@property (nonatomic, strong) UIView *tintOverlay;
-@property (nonatomic, strong) UIView *selectionIndicator;
-@property (nonatomic, strong) CAShapeLayer *borderLayer;
+@property (nonatomic, strong) WCLLiquidCapsuleView *outerGlass;
+@property (nonatomic, strong) WCLLiquidCapsuleView *selectionLens;
+@property (nonatomic, strong) CAShapeLayer *outerBorderLayer;
 @property (nonatomic, assign) NSInteger selectedIndex;
 @property (nonatomic, assign) NSInteger itemCount;
 @property (nonatomic, assign) CGRect lastBounds;
@@ -1808,30 +1807,31 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
     if (self) {
         self.userInteractionEnabled = NO;
         self.backgroundColor = [UIColor clearColor];
+        self.opaque = NO;
         self.clipsToBounds = NO;
         _selectedIndex = 0;
         _itemCount = 4;
         _lastBounds = CGRectZero;
 
-        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial];
-        _blurView = [[UIVisualEffectView alloc] initWithEffect:blur];
-        _blurView.clipsToBounds = YES;
-        _blurView.layer.cornerCurve = kCACornerCurveContinuous;
-        [self addSubview:_blurView];
+        // 外层悬浮液态玻璃胶囊（高通透 + 实时背景折射）
+        _outerGlass = [[WCLLiquidCapsuleView alloc] initWithFrame:CGRectZero];
+        _outerGlass.capsuleMode = YES;
+        _outerGlass.maxCornerRadius = 29.0;
+        _outerGlass.enableShadow = YES;
+        [self addSubview:_outerGlass];
 
-        _tintOverlay = [[UIView alloc] initWithFrame:CGRectZero];
-        _tintOverlay.userInteractionEnabled = NO;
-        [_blurView.contentView addSubview:_tintOverlay];
+        // 选中跟随液态玻璃透镜（独立高光与微弱投影）
+        _selectionLens = [[WCLLiquidCapsuleView alloc] initWithFrame:CGRectZero];
+        _selectionLens.capsuleMode = YES;
+        _selectionLens.maxCornerRadius = 25.0;
+        _selectionLens.enableShadow = YES;
+        [self addSubview:_selectionLens];
 
-        _selectionIndicator = [[UIView alloc] initWithFrame:CGRectZero];
-        _selectionIndicator.userInteractionEnabled = NO;
-        _selectionIndicator.layer.cornerCurve = kCACornerCurveContinuous;
-        [_blurView.contentView addSubview:_selectionIndicator];
-
-        _borderLayer = [CAShapeLayer layer];
-        _borderLayer.fillColor = [UIColor clearColor].CGColor;
-        _borderLayer.zPosition = 999;
-        [self.layer addSublayer:_borderLayer];
+        // 外圈细腻高光描边（还原视频中通透的玻璃边缘）
+        _outerBorderLayer = [CAShapeLayer layer];
+        _outerBorderLayer.fillColor = [UIColor clearColor].CGColor;
+        _outerBorderLayer.zPosition = 999;
+        [self.layer addSublayer:_outerBorderLayer];
 
         if (@available(iOS 17.0, *)) {
             __weak typeof(self) weakSelf = self;
@@ -1852,18 +1852,15 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
     self.lastBounds = self.bounds;
 
     CGFloat radius = CGRectGetHeight(self.bounds) * 0.5;
-    self.blurView.frame = self.bounds;
-    self.blurView.layer.cornerRadius = radius;
-    self.tintOverlay.frame = self.blurView.bounds;
+    self.outerGlass.frame = self.bounds;
+    self.outerGlass.maxCornerRadius = radius;
+    [self.outerGlass setNeedsLayout];
 
     CGRect borderRect = CGRectInset(self.bounds, 0.5, 0.5);
     UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:borderRect cornerRadius:MAX(0, radius - 0.5)];
-    self.borderLayer.frame = self.bounds;
-    self.borderLayer.path = borderPath.CGPath;
-    self.borderLayer.lineWidth = 1.0;
-
-    UIBezierPath *shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:radius];
-    self.layer.shadowPath = shadowPath.CGPath;
+    self.outerBorderLayer.frame = self.bounds;
+    self.outerBorderLayer.path = borderPath.CGPath;
+    self.outerBorderLayer.lineWidth = 1.0 / MAX([UIScreen mainScreen].scale, 2.0);
 
     [self moveIndicatorToIndex:self.selectedIndex count:self.itemCount animated:NO];
 }
@@ -1872,6 +1869,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
     if (count <= 0 || CGRectIsEmpty(self.bounds)) return;
     if (index < 0 || index >= count) index = 0;
 
+    BOOL indexChanged = (self.selectedIndex != index);
     self.selectedIndex = index;
     self.itemCount = count;
 
@@ -1883,28 +1881,35 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
                                     MAX(0, itemWidth - insetX * 2.0),
                                     MAX(0, CGRectGetHeight(self.bounds) - insetY * 2.0));
 
-    if (!animated && CGRectEqualToRect(self.selectionIndicator.frame, targetFrame)) {
+    if (!animated && CGRectEqualToRect(self.selectionLens.frame, targetFrame)) {
         return;
     }
 
-    CGFloat indicatorRadius = CGRectGetHeight(targetFrame) * 0.5;
-    void (^applyFrame)(void) = ^{
-        self.selectionIndicator.frame = targetFrame;
-        self.selectionIndicator.layer.cornerRadius = indicatorRadius;
-        self.selectionIndicator.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.selectionIndicator.bounds
-                                                                              cornerRadius:indicatorRadius].CGPath;
-    };
+    self.selectionLens.maxCornerRadius = CGRectGetHeight(targetFrame) * 0.5;
 
-    if (animated) {
-        [UIView animateWithDuration:0.36
+    if (animated && indexChanged) {
+        // 液态果冻弹性缩放 + 平滑滑动（还原视频切换手感）
+        [UIView animateWithDuration:0.14
                               delay:0
-             usingSpringWithDamping:0.80
-              initialSpringVelocity:0.6
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                         animations:applyFrame
-                         completion:nil];
+                         animations:^{
+            self.selectionLens.transform = CGAffineTransformMakeScale(1.12, 0.90);
+        } completion:nil];
+
+        [UIView animateWithDuration:0.42
+                              delay:0
+             usingSpringWithDamping:0.68
+              initialSpringVelocity:0.8
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            self.selectionLens.frame = targetFrame;
+            self.selectionLens.transform = CGAffineTransformIdentity;
+            [self.selectionLens setNeedsLayout];
+        } completion:nil];
     } else {
-        applyFrame();
+        self.selectionLens.transform = CGAffineTransformIdentity;
+        self.selectionLens.frame = targetFrame;
+        [self.selectionLens setNeedsLayout];
     }
 }
 
@@ -1922,26 +1927,27 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 - (void)updateAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    self.tintOverlay.backgroundColor = isDark
-        ? [UIColor colorWithWhite:0.15 alpha:0.82]
-        : [UIColor colorWithWhite:0.88 alpha:0.78];
+    // 高通透液态玻璃着色（浅色极低透明度，彻底告别灰白实底）
+    UIColor *outerTint = isDark
+        ? [UIColor colorWithWhite:0.12 alpha:0.26]
+        : [UIColor colorWithWhite:1.0 alpha:0.18];
+    [self.outerGlass syncWithGlobalParams:outerTint];
+    self.outerGlass.refractionNorm = 0.75;
+    self.outerGlass.blurRadius = 3.5;
+    self.outerGlass.meshEnabled = YES;
 
-    self.borderLayer.strokeColor = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.26].CGColor
-        : [UIColor colorWithWhite:0.0 alpha:0.14].CGColor;
+    // 选中液态透镜：比外层略亮、折射更强，形成水滴浮起感
+    UIColor *lensTint = isDark
+        ? [UIColor colorWithWhite:1.0 alpha:0.14]
+        : [UIColor colorWithWhite:1.0 alpha:0.42];
+    [self.selectionLens syncWithGlobalParams:lensTint];
+    self.selectionLens.refractionNorm = 0.90;
+    self.selectionLens.blurRadius = 1.5;
+    self.selectionLens.meshEnabled = YES;
 
-    self.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.layer.shadowOpacity = isDark ? 0.45f : 0.22f;
-    self.layer.shadowRadius = 15.0;
-    self.layer.shadowOffset = CGSizeMake(0, 6);
-
-    self.selectionIndicator.backgroundColor = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.18]
-        : [UIColor colorWithWhite:0.0 alpha:0.10];
-    self.selectionIndicator.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.selectionIndicator.layer.shadowOpacity = isDark ? 0.30f : 0.12f;
-    self.selectionIndicator.layer.shadowRadius = 6.0;
-    self.selectionIndicator.layer.shadowOffset = CGSizeMake(0, 2);
+    self.outerBorderLayer.strokeColor = isDark
+        ? [UIColor colorWithWhite:1.0 alpha:0.22].CGColor
+        : [UIColor colorWithWhite:0.0 alpha:0.08].CGColor;
 }
 
 @end
@@ -1967,7 +1973,7 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
 
     if (!wcd_isWeChatMainTabBar(self) || CGRectIsEmpty(self.bounds)) return;
 
-    // 1. 仅初始化一次透明外观与长按手势（防止重复赋值触发 layoutSubviews 死循环）
+    // 1. 仅初始化一次透明外观与长按手势
     if (!objc_getAssociatedObject(self, &kWCDTabAppearanceKey)) {
         objc_setAssociatedObject(self, &kWCDTabAppearanceKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         self.translucent = YES;
@@ -1991,13 +1997,15 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         [self addGestureRecognizer:lp];
     }
 
+    // 2. 彻底清空 UITabBar 自身及其容器层底色
     if (self.clipsToBounds) self.clipsToBounds = NO;
     if (self.backgroundColor != [UIColor clearColor]) self.backgroundColor = [UIColor clearColor];
-    if (self.superview && [NSStringFromClass([self.superview class]) containsString:@"TabBar"]) {
+    self.layer.backgroundColor = [UIColor clearColor].CGColor;
+    if (self.superview) {
         wcl_setBgClearedByUs(self.superview, YES);
     }
 
-    // 2. 彻底隐藏系统 _UIBarBackground、毛玻璃层及微信自带全宽底图
+    // 3. 彻底隐藏系统 _UIBarBackground、毛玻璃层及微信自带底图
     CGFloat barW = CGRectGetWidth(self.bounds);
     for (UIView *subview in self.subviews) {
         if (subview.tag == kWCDFloatingBarTag) continue;
@@ -2017,7 +2025,7 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         }
     }
 
-    // 3. 悬浮椭圆底栏布局
+    // 4. 悬浮液态玻璃胶囊布局
     WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
     if (!floatingView) {
         floatingView = [[WCDFloatingTabBarView alloc] initWithFrame:CGRectZero];
@@ -2043,7 +2051,7 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         [self sendSubviewToBack:floatingView];
     }
 
-    // 4. 严格分开统计系统按钮与微信自定义按钮，避免重复显示两排文字/图标
+    // 5. 严格分开统计系统按钮与微信自定义按钮，避免重复显示两排文字/图标
     NSInteger itemCount = (NSInteger)self.items.count;
     NSMutableArray<UIView *> *sysButtons = [NSMutableArray array];
     NSMutableArray<UIView *> *customButtons = [NSMutableArray array];
@@ -2061,7 +2069,6 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         return [@(CGRectGetMinX(v1.frame)) compare:@(CGRectGetMinX(v2.frame))];
     };
 
-    // 如果微信自定义按钮和系统按钮同时存在：只显示微信自定义按钮，隐藏系统按钮内部多余文字/图标（保留点击区域）
     if ((NSInteger)customButtons.count == itemCount && itemCount > 0) {
         NSArray<UIView *> *sortedCustom = [customButtons sortedArrayUsingComparator:sortByX];
         NSArray<UIView *> *sortedSys = [sysButtons sortedArrayUsingComparator:sortByX];
@@ -2139,7 +2146,6 @@ static void WCDSwizzleInstanceMethod(Class cls, SEL origSel, SEL swizSel) {
         method_exchangeImplementations(origMethod, swizMethod);
     }
 }
-
 #pragma mark - 2. 全局背景 + 聊天全屏透明 + 顶栏(隐藏/渐变/玻璃化)
 
 static __weak UIViewController *gActiveChatVC = nil;
