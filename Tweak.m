@@ -4229,13 +4229,13 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
         CGFloat px = 1.0 / MAX([UIScreen mainScreen].scale, 2.0);
 
         if (segMode == WCLBubbleSegmentTop || segMode == WCLBubbleSegmentMiddle) {
-            CGFloat bottomEdge = ceil(CGRectGetMaxY(rowInContainer) / px) * px;
+            CGFloat bottomEdge = round(CGRectGetMaxY(rowInContainer) / px) * px;
             if (bottomEdge > CGRectGetMaxY(target)) {
                 target.size.height = bottomEdge - target.origin.y;
             }
         }
         if (segMode == WCLBubbleSegmentBottom || segMode == WCLBubbleSegmentMiddle) {
-            CGFloat topEdge = floor(CGRectGetMinY(rowInContainer) / px) * px;
+            CGFloat topEdge = round(CGRectGetMinY(rowInContainer) / px) * px;
             if (target.origin.y > topEdge) {
                 target.size.height += (target.origin.y - topEdge);
                 target.origin.y = topEdge;
