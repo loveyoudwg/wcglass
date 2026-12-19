@@ -830,6 +830,13 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
     }
 }
 
+typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
+    WCLBubbleSegmentSingle = 0, // 普通完整气泡
+    WCLBubbleSegmentTop    = 1, // 长消息上段（仅上方圆角，底部无缝）
+    WCLBubbleSegmentMiddle = 2, // 长消息中段（上下均无缝）
+    WCLBubbleSegmentBottom = 3  // 长消息下段（仅下方圆角，顶部无缝）
+};
+
 @interface WCLLiquidCapsuleView : UIView
 @property (nonatomic, strong) CALayer *clipLayer;
 @property (nonatomic, strong) CALayer *backdropLayer;
@@ -846,6 +853,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 @property (nonatomic, assign) BOOL transparentMode;
 @property (nonatomic, assign) BOOL meshEnabled;
 @property (nonatomic, assign) BOOL enableShadow;
+@property (nonatomic, assign) WCLBubbleSegment segmentMode;
 @property (nonatomic, strong) UIColor *glassTintColor;
 
 @property (nonatomic, assign) CGRect appliedBounds;
@@ -857,6 +865,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 @property (nonatomic, assign) CGSize appliedMeshSize;
 @property (nonatomic, assign) BOOL appliedMeshState;
 @property (nonatomic, assign) BOOL appliedShadow;
+@property (nonatomic, assign) WCLBubbleSegment appliedSegmentMode;
 @property (nonatomic, assign) BOOL filtersPrepared;
 
 - (void)syncWithGlobalParams:(UIColor *)tintColor;
@@ -880,6 +889,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         _transparentMode = YES;
         _meshEnabled = NO;
         _enableShadow = YES;
+        _segmentMode = WCLBubbleSegmentSingle;
 
         _appliedBounds = CGRectNull;
         _appliedRadius = -1.0;
@@ -890,9 +900,9 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         _appliedMeshSize = CGSizeZero;
         _appliedMeshState = NO;
         _appliedShadow = NO;
+        _appliedSegmentMode = (WCLBubbleSegment)-1;
         _filtersPrepared = NO;
 
-        // 统一使用 Circular 圆角曲线，确保两行气泡拐角与投影路径严丝合缝
         _clipLayer = [CALayer layer];
         _clipLayer.masksToBounds = YES;
         _clipLayer.cornerCurve = kCACornerCurveCircular;
@@ -929,21 +939,18 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         _tintOverlayLayer = [CALayer layer];
         [_clipLayer addSublayer:_tintOverlayLayer];
 
-        // 柔和的顶部微光过渡
         _topGlossLayer = [CAGradientLayer layer];
         _topGlossLayer.locations = @[@0.0, @0.30, @1.0];
         _topGlossLayer.startPoint = CGPointMake(0.5, 0.0);
         _topGlossLayer.endPoint = CGPointMake(0.5, 0.50);
         [_clipLayer addSublayer:_topGlossLayer];
 
-        // 底部极淡的立体承托阴影
         _bottomShadeLayer = [CAGradientLayer layer];
         _bottomShadeLayer.locations = @[@0.0, @0.78, @1.0];
         _bottomShadeLayer.startPoint = CGPointMake(0.5, 0.65);
         _bottomShadeLayer.endPoint = CGPointMake(0.5, 1.0);
         [_clipLayer addSublayer:_bottomShadeLayer];
 
-        // 左右圆角弧面的柔和月牙高光
         _cornerGlossLayer = [CAShapeLayer layer];
         _cornerGlossLayer.fillColor = [UIColor clearColor].CGColor;
         _cornerGlossLayer.lineCap = kCALineCapRound;
@@ -1007,13 +1014,12 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
     self.cornerGlossLayer.shadowOpacity = (float)MIN(1.0, (dark ? 0.55 : 0.95) * r);
     self.cornerGlossLayer.shadowRadius = 3.0;
 
-    // 直接使用 clipLayer 原生边框，彻底消除两行气泡拐角处的双层错位边
     self.clipLayer.borderColor = dark
         ? [UIColor colorWithWhite:1.0 alpha:0.24].CGColor
         : [UIColor colorWithWhite:0.72 alpha:0.55].CGColor;
     self.clipLayer.borderWidth = 1.5 / scale;
 
-    if (self.enableShadow) {
+    if (self.enableShadow && self.segmentMode == WCLBubbleSegmentSingle) {
         self.layer.shadowOpacity = dark ? 0.28f : 0.10f;
     }
     [CATransaction commit];
@@ -1134,36 +1140,71 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
     CGFloat radius = [self wcl_currentRadius];
     BOOL geoChanged = (!CGRectEqualToRect(self.bounds, self.appliedBounds) ||
                        fabs(radius - self.appliedRadius) > 0.1 ||
-                       self.enableShadow != self.appliedShadow);
+                       self.enableShadow != self.appliedShadow ||
+                       self.segmentMode != self.appliedSegmentMode);
 
     if (geoChanged) {
         self.appliedBounds = self.bounds;
         self.appliedRadius = radius;
         self.appliedShadow = self.enableShadow;
+        self.appliedSegmentMode = self.segmentMode;
         BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+
+        // 根据分段位置计算圆角掩码与裁剪扩展（把拼接缝处的边框推到 bounds 外裁掉）
+        CACornerMask corners = (kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
+        CGRect clipFrame = self.bounds;
+        BOOL showTopGloss = YES;
+        BOOL showBottomShade = YES;
+        BOOL isSplit = (self.segmentMode != WCLBubbleSegmentSingle);
+
+        if (self.segmentMode == WCLBubbleSegmentTop) {
+            corners = (kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner);
+            clipFrame.size.height += 3.0;
+            showBottomShade = NO;
+        } else if (self.segmentMode == WCLBubbleSegmentMiddle) {
+            corners = 0;
+            clipFrame.origin.y -= 3.0;
+            clipFrame.size.height += 6.0;
+            showTopGloss = NO;
+            showBottomShade = NO;
+        } else if (self.segmentMode == WCLBubbleSegmentBottom) {
+            corners = (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
+            clipFrame.origin.y -= 3.0;
+            clipFrame.size.height += 3.0;
+            showTopGloss = NO;
+        }
+
+        // 分段气泡开启 clipsToBounds 裁掉接缝边框，普通完整气泡保持 NO 以显示外投影
+        self.clipsToBounds = isSplit;
 
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         if (self.fallbackBlurView) {
-            self.fallbackBlurView.frame = self.bounds;
-            self.fallbackBlurView.layer.cornerRadius = radius;
+            self.fallbackBlurView.frame = clipFrame;
+            self.fallbackBlurView.layer.cornerRadius = (corners == 0) ? 0.0 : radius;
+            self.fallbackBlurView.layer.maskedCorners = corners;
         }
-        self.clipLayer.frame = self.bounds;
-        self.clipLayer.cornerRadius = radius;
+        self.clipLayer.frame = self.fallbackBlurView ? self.fallbackBlurView.bounds : clipFrame;
+        self.clipLayer.cornerRadius = (corners == 0) ? 0.0 : radius;
+        self.clipLayer.maskedCorners = corners;
         if (self.backdropLayer) {
             self.backdropLayer.frame = self.clipLayer.bounds;
-            self.backdropLayer.cornerRadius = radius;
+            self.backdropLayer.cornerRadius = (corners == 0) ? 0.0 : radius;
+            self.backdropLayer.maskedCorners = corners;
         }
         self.tintOverlayLayer.frame = self.clipLayer.bounds;
         self.topGlossLayer.frame = self.clipLayer.bounds;
+        self.topGlossLayer.hidden = !showTopGloss;
         self.bottomShadeLayer.frame = self.clipLayer.bounds;
+        self.bottomShadeLayer.hidden = !showBottomShade;
 
-        // 绘制左上与右上两道弧形月牙高光（紧贴圆角内弧）
+        // 仅在完整气泡或长消息上段绘制顶部左右月牙高光
         self.cornerGlossLayer.frame = self.clipLayer.bounds;
+        self.cornerGlossLayer.hidden = !showTopGloss;
         CGFloat w = CGRectGetWidth(self.clipLayer.bounds);
         CGFloat arcR = MAX(4.0, radius - 2.5);
         UIBezierPath *glossPath = [UIBezierPath bezierPath];
-        if (radius >= 8.0 && w >= radius * 2.0) {
+        if (showTopGloss && radius >= 8.0 && w >= radius * 2.0) {
             CGPoint leftCenter = CGPointMake(radius, radius);
             [glossPath moveToPoint:CGPointMake(leftCenter.x + arcR * cos(M_PI * 1.12),
                                                leftCenter.y + arcR * sin(M_PI * 1.12))];
@@ -1183,7 +1224,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         }
         self.cornerGlossLayer.path = glossPath.CGPath;
 
-        if (self.enableShadow && radius > 0.0) {
+        if (self.enableShadow && !isSplit && radius > 0.0) {
             self.layer.shadowColor = [UIColor blackColor].CGColor;
             self.layer.shadowOpacity = dark ? 0.28f : 0.10f;
             self.layer.shadowOffset = CGSizeMake(0, 3);
