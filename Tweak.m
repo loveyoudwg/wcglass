@@ -1973,21 +1973,25 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
 
     if (!wcd_isWeChatMainTabBar(self) || CGRectIsEmpty(self.bounds)) return;
 
-    // 1. 仅初始化一次透明外观与长按手势
+    // 1. 每次布局都强制恢复透明外观，防止微信 8.0.80 在后续布局中覆盖
     if (!objc_getAssociatedObject(self, &kWCDTabAppearanceKey)) {
         objc_setAssociatedObject(self, &kWCDTabAppearanceKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        self.translucent = YES;
-        self.opaque = NO;
-        self.backgroundImage = wcl_clearImage();
-        self.shadowImage = wcl_clearImage();
-        if (@available(iOS 15.0, *)) {
-            UITabBarAppearance *app = [[UITabBarAppearance alloc] init];
-            [app configureWithTransparentBackground];
-            app.backgroundColor = [UIColor clearColor];
-            app.shadowColor = [UIColor clearColor];
-            self.standardAppearance = app;
-            self.scrollEdgeAppearance = app;
-        }
+    }
+    self.translucent = YES;
+    self.opaque = NO;
+    self.backgroundColor = [UIColor clearColor];
+    self.layer.backgroundColor = [UIColor clearColor].CGColor;
+    self.backgroundImage = wcl_clearImage();
+    self.shadowImage = wcl_clearImage();
+    if (@available(iOS 15.0, *)) {
+        UITabBarAppearance *app = [UITabBarAppearance new];
+        [app configureWithTransparentBackground];
+        app.backgroundColor = [UIColor clearColor];
+        app.backgroundEffect = nil;
+        app.shadowColor = [UIColor clearColor];
+        app.shadowImage = wcl_clearImage();
+        self.standardAppearance = app;
+        self.scrollEdgeAppearance = app;
     }
 
     if (!objc_getAssociatedObject(self, &kWCLTabLongPressInitKey)) {
@@ -2005,12 +2009,17 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         wcl_setBgClearedByUs(self.superview, YES);
     }
 
-    // 3. 彻底隐藏系统 _UIBarBackground、毛玻璃层及微信自带底图
+    // 3. 递归清理底栏内部的系统背景、Backdrop、VisualEffect 和微信背景图层
     CGFloat barW = CGRectGetWidth(self.bounds);
-    for (UIView *subview in self.subviews) {
+    NSMutableArray<UIView *> *pendingViews = [NSMutableArray arrayWithArray:self.subviews];
+    while (pendingViews.count > 0) {
+        UIView *subview = pendingViews.lastObject;
+        [pendingViews removeLastObject];
         if (subview.tag == kWCDFloatingBarTag) continue;
         NSString *clsName = NSStringFromClass([subview class]);
-        if ([clsName isEqualToString:@"UITabBarButton"] || [clsName containsString:@"TabBarItemView"]) continue;
+        BOOL isItem = ([clsName isEqualToString:@"UITabBarButton"] || [clsName containsString:@"TabBarItemView"]);
+        if (!isItem) [pendingViews addObjectsFromArray:subview.subviews];
+        if (isItem) continue;
 
         BOOL isNativeBg = ([clsName isEqualToString:@"_UIBarBackground"] ||
                            [clsName containsString:@"Background"] ||
@@ -2020,8 +2029,10 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
                            [subview isKindOfClass:[UIVisualEffectView class]] ||
                            ([subview isKindOfClass:[UIImageView class]] && CGRectGetWidth(subview.frame) >= barW - 8.0));
         if (isNativeBg) {
-            if (!subview.hidden) subview.hidden = YES;
-            if (subview.alpha > 0.0) subview.alpha = 0.0;
+            subview.hidden = YES;
+            subview.alpha = 0.0;
+            subview.backgroundColor = [UIColor clearColor];
+            subview.layer.backgroundColor = [UIColor clearColor].CGColor;
         }
     }
 
