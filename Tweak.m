@@ -1033,7 +1033,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 }
 
 - (void)applyBackdropEffectsIfNeeded {
-    BOOL wantMesh = self.meshEnabled && !CGRectIsEmpty(self.bounds) && (self.refractionNorm > 0.01);
+    BOOL wantMesh = self.meshEnabled && (self.segmentMode == WCLBubbleSegmentSingle) && !CGRectIsEmpty(self.bounds) && (self.refractionNorm > 0.01);
     CGFloat desiredBlur = MAX(0.0, MIN(25.0, self.blurRadius));
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     CGFloat radius = [self wcl_currentRadius];
@@ -1159,18 +1159,18 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
         if (self.segmentMode == WCLBubbleSegmentTop) {
             corners = (kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner);
-            clipFrame.size.height += 3.0;
+            clipFrame.size.height += 8.0;
             showBottomShade = NO;
         } else if (self.segmentMode == WCLBubbleSegmentMiddle) {
             corners = 0;
-            clipFrame.origin.y -= 3.0;
-            clipFrame.size.height += 6.0;
+            clipFrame.origin.y -= 8.0;
+            clipFrame.size.height += 16.0;
             showTopGloss = NO;
             showBottomShade = NO;
         } else if (self.segmentMode == WCLBubbleSegmentBottom) {
             corners = (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
-            clipFrame.origin.y -= 3.0;
-            clipFrame.size.height += 3.0;
+            clipFrame.origin.y -= 8.0;
+            clipFrame.size.height += 8.0;
             showTopGloss = NO;
         }
 
@@ -4214,7 +4214,19 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
             target.size.width -= 3.0;
         }
     }
-
+// 分段气泡将拼接侧拉满至容器边缘，消除 cell 之间的 1pt 物理缝隙
+    if (segMode == WCLBubbleSegmentTop || segMode == WCLBubbleSegmentMiddle) {
+        CGFloat containerH = CGRectGetHeight(container.bounds);
+        if (containerH > CGRectGetMaxY(target)) {
+            target.size.height = containerH - target.origin.y;
+        }
+    }
+    if (segMode == WCLBubbleSegmentBottom || segMode == WCLBubbleSegmentMiddle) {
+        if (target.origin.y > 0.0) {
+            target.size.height += target.origin.y;
+            target.origin.y = 0.0;
+        }
+    }
     if (!CGRectEqualToRect(glass.frame, target)) {
         glass.frame = target;
         [glass setNeedsLayout];
