@@ -1764,7 +1764,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 @end
 
-#pragma mark - 1. 微信主页底栏 (高通透液态玻璃胶囊 + 图标文字与滑块精准居中)
+#pragma mark - 1. 微信主页底栏 (参考 WeChatStyle-1.6.4 真实按钮中心对齐 + 高通透液态玻璃)
 
 @interface WCLActionHelper : NSObject
 + (instancetype)shared;
@@ -1796,8 +1796,9 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 @property (nonatomic, assign) NSInteger selectedIndex;
 @property (nonatomic, assign) NSInteger itemCount;
 @property (nonatomic, assign) CGRect lastBounds;
+@property (nonatomic, assign) CGRect lastTargetBtnRect;
 - (void)updateAppearance;
-- (void)moveIndicatorToIndex:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated;
+- (void)moveIndicatorToButtonRect:(CGRect)btnRectInSelf index:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated;
 @end
 
 @implementation WCDFloatingTabBarView
@@ -1809,19 +1810,20 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         self.backgroundColor = [UIColor clearColor];
         self.opaque = NO;
         self.clipsToBounds = NO;
-        _selectedIndex = 0;
+        _selectedIndex = -1;
         _itemCount = 4;
         _lastBounds = CGRectZero;
+        _lastTargetBtnRect = CGRectZero;
 
         _outerGlass = [[WCLLiquidCapsuleView alloc] initWithFrame:CGRectZero];
         _outerGlass.capsuleMode = YES;
-        _outerGlass.maxCornerRadius = 29.0;
+        _outerGlass.maxCornerRadius = 28.0;
         _outerGlass.enableShadow = YES;
         [self addSubview:_outerGlass];
 
         _selectionLens = [[WCLLiquidCapsuleView alloc] initWithFrame:CGRectZero];
         _selectionLens.capsuleMode = YES;
-        _selectionLens.maxCornerRadius = 25.0;
+        _selectionLens.maxCornerRadius = 24.0;
         _selectionLens.enableShadow = YES;
         [self addSubview:_selectionLens];
 
@@ -1859,44 +1861,59 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
     self.outerBorderLayer.path = borderPath.CGPath;
     self.outerBorderLayer.lineWidth = 1.0 / MAX([UIScreen mainScreen].scale, 2.0);
 
-    [self moveIndicatorToIndex:self.selectedIndex count:self.itemCount animated:NO];
+    if (!CGRectIsEmpty(self.lastTargetBtnRect)) {
+        [self moveIndicatorToButtonRect:self.lastTargetBtnRect index:MAX(0, self.selectedIndex) count:self.itemCount animated:NO];
+    }
 }
 
-- (void)moveIndicatorToIndex:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated {
+// 严格参考 WeChatStyle-1.6.4：以按钮真实中心点 midX 定位滑块，限制在胶囊内边距 4pt 范围内
+- (void)moveIndicatorToButtonRect:(CGRect)btnRectInSelf index:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated {
     if (count <= 0 || CGRectIsEmpty(self.bounds)) return;
     if (index < 0 || index >= count) index = 0;
 
-    BOOL indexChanged = (self.selectedIndex != index);
+    BOOL indexChanged = (self.selectedIndex != -1 && self.selectedIndex != index);
     self.selectedIndex = index;
     self.itemCount = count;
+    self.lastTargetBtnRect = btnRectInSelf;
 
-    CGFloat insetX = 4.0;
-    CGFloat insetY = 4.0;
-    CGFloat itemWidth = CGRectGetWidth(self.bounds) / (CGFloat)count;
-    CGRect targetFrame = CGRectMake(index * itemWidth + insetX,
-                                    insetY,
-                                    MAX(0, itemWidth - insetX * 2.0),
-                                    MAX(0, CGRectGetHeight(self.bounds) - insetY * 2.0));
+    CGFloat pad = 4.0;
+    CGFloat innerMinX = pad;
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
+    CGFloat pillH = MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
+    CGFloat slotW = (innerMaxX - innerMinX) / (CGFloat)count;
+
+    CGFloat pillW, pillX;
+    if (!CGRectIsEmpty(btnRectInSelf)) {
+        pillW = MAX(44.0, MIN(slotW, CGRectGetWidth(btnRectInSelf) + 16.0));
+        pillX = CGRectGetMidX(btnRectInSelf) - pillW * 0.5;
+    } else {
+        pillW = slotW;
+        pillX = innerMinX + index * slotW;
+    }
+
+    if (pillX < innerMinX) pillX = innerMinX;
+    if (pillX + pillW > innerMaxX) pillX = innerMaxX - pillW;
+
+    CGRect targetFrame = CGRectMake(pillX, pad, pillW, pillH);
 
     if (!animated && CGRectEqualToRect(self.selectionLens.frame, targetFrame)) {
         return;
     }
 
-    self.selectionLens.maxCornerRadius = CGRectGetHeight(targetFrame) * 0.5;
+    self.selectionLens.maxCornerRadius = pillH * 0.5;
 
     if (animated && indexChanged) {
-        // 先重置 transform 再设置 frame，避免中心点错位
         [UIView animateWithDuration:0.12
                               delay:0
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                          animations:^{
-            self.selectionLens.transform = CGAffineTransformMakeScale(1.10, 0.92);
+            self.selectionLens.transform = CGAffineTransformMakeScale(1.08, 0.94);
         } completion:nil];
 
-        [UIView animateWithDuration:0.40
+        [UIView animateWithDuration:0.32
                               delay:0.02
-             usingSpringWithDamping:0.70
-              initialSpringVelocity:0.8
+             usingSpringWithDamping:0.80
+              initialSpringVelocity:0.5
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                          animations:^{
             self.selectionLens.transform = CGAffineTransformIdentity;
@@ -1961,87 +1978,29 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
     return (idx == NSNotFound) ? 0 : (NSInteger)idx;
 }
 
-static BOOL wcd_isTabBadgeView(UIView *v) {
-    NSString *cls = NSStringFromClass([v class]);
-    return ([cls containsString:@"Badge"] || [cls containsString:@"RedDot"] ||
-            [cls containsString:@"Unread"] || [cls containsString:@"Count"] ||
-            [cls containsString:@"Num"]);
-}
-
-// 将按钮内部的图标与文字作为一个整体，在按钮（即选中阴影）正中心精准居中
-static void wcd_centerContentInTabButton(UIView *btn) {
-    if (!btn || CGRectIsEmpty(btn.bounds)) return;
-    CGFloat btnW = CGRectGetWidth(btn.bounds);
-    CGFloat btnH = CGRectGetHeight(btn.bounds);
-
-    UIView *iconView = nil;
-    UILabel *titleLabel = nil;
-    NSMutableArray<UIView *> *badges = [NSMutableArray array];
-
-    for (UIView *sub in btn.subviews) {
-        if (sub.hidden || sub.alpha <= 0.05) continue;
-        if (wcd_isTabBadgeView(sub)) {
-            [badges addObject:sub];
-            continue;
-        }
-        NSString *cls = NSStringFromClass([sub class]);
-        if ([sub isKindOfClass:[UILabel class]]) {
-            UILabel *lbl = (UILabel *)sub;
-            NSString *txt = [lbl.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            // 排除纯数字角标
-            NSCharacterSet *nonDigits = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789+"] invertedSet];
-            if (txt.length > 0 && [txt rangeOfCharacterFromSet:nonDigits].location != NSNotFound) {
-                titleLabel = lbl;
-            }
-        } else if ([cls containsString:@"SwappableImageView"] || [sub isKindOfClass:[UIImageView class]]) {
-            CGFloat w = CGRectGetWidth(sub.frame);
-            CGFloat h = CGRectGetHeight(sub.frame);
-            if (w >= 14.0 && w <= 48.0 && h >= 14.0 && h <= 48.0) {
-                iconView = sub;
-            }
+// 收集当前实际显示的 Tab 按钮（优先 MMTabBarItemView，其次 UITabBarButton），按 X 坐标排序
+static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutableArray<UIView *> *outSysButtonsToHide) {
+    NSMutableArray<UIView *> *sysButtons = [NSMutableArray array];
+    NSMutableArray<UIView *> *customButtons = [NSMutableArray array];
+    for (UIView *subview in tabBar.subviews) {
+        if (subview.tag == kWCDFloatingBarTag || subview.hidden || CGRectIsEmpty(subview.frame)) continue;
+        NSString *clsName = NSStringFromClass([subview class]);
+        if ([clsName isEqualToString:@"UITabBarButton"]) {
+            [sysButtons addObject:subview];
+        } else if ([clsName containsString:@"TabBarItemView"]) {
+            [customButtons addObject:subview];
         }
     }
 
-    if (!iconView && !titleLabel) return;
+    NSComparator sortByX = ^NSComparisonResult(UIView *v1, UIView *v2) {
+        return [@(CGRectGetMinX(v1.frame)) compare:@(CGRectGetMinX(v2.frame))];
+    };
 
-    CGFloat dx = 0.0, dy = 0.0;
-    if (iconView && titleLabel) {
-        titleLabel.textAlignment = NSTextAlignmentCenter;
-        [titleLabel sizeToFit];
-        CGFloat iconW = CGRectGetWidth(iconView.frame);
-        CGFloat iconH = CGRectGetHeight(iconView.frame);
-        CGFloat labelW = MIN(btnW - 4.0, MAX(CGRectGetWidth(titleLabel.frame), 32.0));
-        CGFloat labelH = CGRectGetHeight(titleLabel.frame);
-        CGFloat spacing = 2.0;
-        CGFloat totalH = iconH + spacing + labelH;
-
-        CGFloat startY = round((btnH - totalH) * 0.5);
-        CGRect newIconFrame = CGRectMake(round((btnW - iconW) * 0.5), startY, iconW, iconH);
-        CGRect newLabelFrame = CGRectMake(round((btnW - labelW) * 0.5), CGRectGetMaxY(newIconFrame) + spacing, labelW, labelH);
-
-        dx = newIconFrame.origin.x - iconView.frame.origin.x;
-        dy = newIconFrame.origin.y - iconView.frame.origin.y;
-
-        if (!CGRectEqualToRect(iconView.frame, newIconFrame)) iconView.frame = newIconFrame;
-        if (!CGRectEqualToRect(titleLabel.frame, newLabelFrame)) titleLabel.frame = newLabelFrame;
-    } else if (iconView) {
-        CGFloat iconW = CGRectGetWidth(iconView.frame);
-        CGFloat iconH = CGRectGetHeight(iconView.frame);
-        CGRect newIconFrame = CGRectMake(round((btnW - iconW) * 0.5), round((btnH - iconH) * 0.5), iconW, iconH);
-        dx = newIconFrame.origin.x - iconView.frame.origin.x;
-        dy = newIconFrame.origin.y - iconView.frame.origin.y;
-        if (!CGRectEqualToRect(iconView.frame, newIconFrame)) iconView.frame = newIconFrame;
+    if (customButtons.count >= 2) {
+        if (outSysButtonsToHide) [outSysButtonsToHide addObjectsFromArray:sysButtons];
+        return [customButtons sortedArrayUsingComparator:sortByX];
     }
-
-    // 同步微调未读红点/角标位置，跟随图标移动
-    if (fabs(dx) > 0.5 || fabs(dy) > 0.5) {
-        for (UIView *badge in badges) {
-            CGRect bf = badge.frame;
-            bf.origin.x += dx;
-            bf.origin.y += dy;
-            badge.frame = bf;
-        }
-    }
+    return [sysButtons sortedArrayUsingComparator:sortByX];
 }
 
 @implementation UITabBar (WCDFloatingGlass)
@@ -2051,7 +2010,7 @@ static void wcd_centerContentInTabButton(UIView *btn) {
 
     if (!wcd_isWeChatMainTabBar(self) || CGRectIsEmpty(self.bounds)) return;
 
-    // 1. 每次布局都强制恢复透明外观，防止微信 8.0.80 在后续布局中覆盖
+    // 1. 保持底栏透明外观（保留已验证生效的透明逻辑）
     if (!objc_getAssociatedObject(self, &kWCDTabAppearanceKey)) {
         objc_setAssociatedObject(self, &kWCDTabAppearanceKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -2079,15 +2038,12 @@ static void wcd_centerContentInTabButton(UIView *btn) {
         [self addGestureRecognizer:lp];
     }
 
-    // 2. 彻底清空 UITabBar 自身及其容器层底色
     if (self.clipsToBounds) self.clipsToBounds = NO;
-    if (self.backgroundColor != [UIColor clearColor]) self.backgroundColor = [UIColor clearColor];
-    self.layer.backgroundColor = [UIColor clearColor].CGColor;
     if (self.superview) {
         wcl_setBgClearedByUs(self.superview, YES);
     }
 
-    // 3. 递归清理底栏内部的系统背景、Backdrop、VisualEffect 和微信背景图层
+    // 2. 递归隐藏系统原生背景与微信背景图层
     CGFloat barW = CGRectGetWidth(self.bounds);
     NSMutableArray<UIView *> *pendingViews = [NSMutableArray arrayWithArray:self.subviews];
     while (pendingViews.count > 0) {
@@ -2114,7 +2070,23 @@ static void wcd_centerContentInTabButton(UIView *btn) {
         }
     }
 
-    // 4. 悬浮液态玻璃胶囊布局
+    // 3. 收集实际显示的按钮，并隐藏多余系统按钮内部文字（绝不强行篡改按钮横向位置）
+    NSMutableArray<UIView *> *sysToHide = [NSMutableArray array];
+    NSArray<UIView *> *activeButtons = wcd_collectActiveTabButtons(self, sysToHide);
+    for (UIView *sysBtn in sysToHide) {
+        for (UIView *child in sysBtn.subviews) {
+            if (!child.hidden) child.hidden = YES;
+        }
+    }
+
+    // 计算所有按钮的真实整体区域（参考 WeChatStyle-1.6.4 的 itemUnion 居中逻辑）
+    CGRect itemUnion = CGRectNull;
+    for (UIView *btn in activeButtons) {
+        CGRect r = [btn.superview convertRect:btn.frame toView:self];
+        itemUnion = CGRectIsNull(itemUnion) ? r : CGRectUnion(itemUnion, r);
+    }
+
+    // 4. 悬浮液态玻璃胶囊垂直居中包裹真实按钮区域
     WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
     if (!floatingView) {
         floatingView = [[WCDFloatingTabBarView alloc] initWithFrame:CGRectZero];
@@ -2122,11 +2094,16 @@ static void wcd_centerContentInTabButton(UIView *btn) {
         [self insertSubview:floatingView atIndex:0];
     }
 
-    CGFloat bottomInset = self.safeAreaInsets.bottom;
-    CGFloat barHeight = 58.0;
+    CGFloat barHeight = 56.0;
     CGFloat horizontalMargin = 16.0;
-    CGFloat bottomMargin = (bottomInset > 0) ? (bottomInset - 6.0) : 10.0;
-    CGFloat y = CGRectGetHeight(self.bounds) - bottomMargin - barHeight;
+    CGFloat y;
+    if (!CGRectIsNull(itemUnion) && CGRectGetHeight(itemUnion) >= 34.0 && CGRectGetHeight(itemUnion) <= 72.0) {
+        barHeight = MAX(52.0, MIN(60.0, CGRectGetHeight(itemUnion) + 8.0));
+        y = CGRectGetMidY(itemUnion) - barHeight * 0.5;
+    } else {
+        CGFloat contentH = MAX(49.0, CGRectGetHeight(self.bounds) - self.safeAreaInsets.bottom);
+        y = (contentH - barHeight) * 0.5;
+    }
 
     CGRect pillFrame = CGRectMake(horizontalMargin,
                                   y,
@@ -2140,74 +2117,15 @@ static void wcd_centerContentInTabButton(UIView *btn) {
         [self sendSubviewToBack:floatingView];
     }
 
-    // 5. 排布按钮并对每个按钮内部的图标与文字做居中对齐
-    NSInteger itemCount = (NSInteger)self.items.count;
-    NSMutableArray<UIView *> *sysButtons = [NSMutableArray array];
-    NSMutableArray<UIView *> *customButtons = [NSMutableArray array];
-    for (UIView *subview in self.subviews) {
-        if (subview.tag == kWCDFloatingBarTag) continue;
-        NSString *clsName = NSStringFromClass([subview class]);
-        if ([clsName isEqualToString:@"UITabBarButton"]) {
-            [sysButtons addObject:subview];
-        } else if ([clsName containsString:@"TabBarItemView"]) {
-            [customButtons addObject:subview];
-        }
+    // 5. 直接用选中按钮的真实坐标驱动滑块，确保横向与图标完全同轴居中
+    NSInteger count = activeButtons.count > 0 ? (NSInteger)activeButtons.count : (NSInteger)self.items.count;
+    NSInteger idx = wcd_selectedIndexForTabBar(self);
+    CGRect btnRectInGlass = CGRectZero;
+    if (idx >= 0 && idx < (NSInteger)activeButtons.count) {
+        UIView *selectedBtn = activeButtons[idx];
+        btnRectInGlass = [selectedBtn.superview convertRect:selectedBtn.frame toView:floatingView];
     }
-
-    NSComparator sortByX = ^NSComparisonResult(UIView *v1, UIView *v2) {
-        return [@(CGRectGetMinX(v1.frame)) compare:@(CGRectGetMinX(v2.frame))];
-    };
-
-    if ((NSInteger)customButtons.count == itemCount && itemCount > 0) {
-        NSArray<UIView *> *sortedCustom = [customButtons sortedArrayUsingComparator:sortByX];
-        NSArray<UIView *> *sortedSys = [sysButtons sortedArrayUsingComparator:sortByX];
-        CGFloat itemWidth = CGRectGetWidth(pillFrame) / (CGFloat)itemCount;
-
-        for (NSUInteger i = 0; i < sortedCustom.count; i++) {
-            UIView *btn = sortedCustom[i];
-            CGRect targetBtnFrame = CGRectMake(CGRectGetMinX(pillFrame) + i * itemWidth,
-                                               CGRectGetMinY(pillFrame),
-                                               itemWidth,
-                                               barHeight);
-            if (!CGRectEqualToRect(btn.frame, targetBtnFrame)) {
-                btn.frame = targetBtnFrame;
-            }
-            wcd_centerContentInTabButton(btn);
-        }
-        for (NSUInteger i = 0; i < sortedSys.count; i++) {
-            UIView *sysBtn = sortedSys[i];
-            if ((NSInteger)sortedSys.count == itemCount) {
-                CGRect targetBtnFrame = CGRectMake(CGRectGetMinX(pillFrame) + i * itemWidth,
-                                                   CGRectGetMinY(pillFrame),
-                                                   itemWidth,
-                                                   barHeight);
-                if (!CGRectEqualToRect(sysBtn.frame, targetBtnFrame)) {
-                    sysBtn.frame = targetBtnFrame;
-                }
-            }
-            for (UIView *child in sysBtn.subviews) {
-                if (!child.hidden) child.hidden = YES;
-            }
-        }
-    } else if ((NSInteger)sysButtons.count == itemCount && itemCount > 0) {
-        NSArray<UIView *> *sortedSys = [sysButtons sortedArrayUsingComparator:sortByX];
-        CGFloat itemWidth = CGRectGetWidth(pillFrame) / (CGFloat)itemCount;
-        for (NSUInteger i = 0; i < sortedSys.count; i++) {
-            UIView *btn = sortedSys[i];
-            CGRect targetBtnFrame = CGRectMake(CGRectGetMinX(pillFrame) + i * itemWidth,
-                                               CGRectGetMinY(pillFrame),
-                                               itemWidth,
-                                               barHeight);
-            if (!CGRectEqualToRect(btn.frame, targetBtnFrame)) {
-                btn.frame = targetBtnFrame;
-            }
-            wcd_centerContentInTabButton(btn);
-        }
-    }
-
-    [floatingView moveIndicatorToIndex:wcd_selectedIndexForTabBar(self)
-                                 count:(itemCount > 0 ? itemCount : 4)
-                              animated:NO];
+    [floatingView moveIndicatorToButtonRect:btnRectInGlass index:idx count:(count > 0 ? count : 4) animated:NO];
 }
 
 - (void)wcd_setSelectedItem:(UITabBarItem *)selectedItem {
@@ -2217,9 +2135,15 @@ static void wcd_centerContentInTabButton(UIView *btn) {
 
     WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
     if (floatingView) {
-        NSInteger count = (NSInteger)self.items.count;
+        NSArray<UIView *> *activeButtons = wcd_collectActiveTabButtons(self, nil);
+        NSInteger count = activeButtons.count > 0 ? (NSInteger)activeButtons.count : (NSInteger)self.items.count;
         NSInteger idx = wcd_selectedIndexForTabBar(self);
-        [floatingView moveIndicatorToIndex:idx count:(count > 0 ? count : 4) animated:YES];
+        CGRect btnRectInGlass = CGRectZero;
+        if (idx >= 0 && idx < (NSInteger)activeButtons.count) {
+            UIView *selectedBtn = activeButtons[idx];
+            btnRectInGlass = [selectedBtn.superview convertRect:selectedBtn.frame toView:floatingView];
+        }
+        [floatingView moveIndicatorToButtonRect:btnRectInGlass index:idx count:(count > 0 ? count : 4) animated:YES];
     }
 }
 
