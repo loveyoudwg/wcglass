@@ -839,6 +839,8 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 @property (nonatomic, strong) CAGradientLayer *bottomCausticLayer;
 @property (nonatomic, strong) CAGradientLayer *outerRefractionGradient;
 @property (nonatomic, strong) CAShapeLayer *outerRefractionMask;
+@property (nonatomic, strong) CAGradientLayer *innerBevelGradient;
+@property (nonatomic, strong) CAShapeLayer *innerBevelMask;
 
 @property (nonatomic, assign) BOOL capsuleMode;
 @property (nonatomic, assign) CGFloat maxCornerRadius;
@@ -929,28 +931,43 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         _tintOverlayLayer = [CALayer layer];
         [_clipLayer addSublayer:_tintOverlayLayer];
 
+        // 顶部弧面高光带
         _topGlossLayer = [CAGradientLayer layer];
-        _topGlossLayer.locations = @[@0.0, @0.42, @1.0];
+        _topGlossLayer.locations = @[@0.0, @0.35, @1.0];
         _topGlossLayer.startPoint = CGPointMake(0.5, 0.0);
-        _topGlossLayer.endPoint = CGPointMake(0.5, 0.46);
+        _topGlossLayer.endPoint = CGPointMake(0.5, 0.48);
         [_clipLayer addSublayer:_topGlossLayer];
 
+        // 底部焦散反光带
         _bottomCausticLayer = [CAGradientLayer layer];
-        _bottomCausticLayer.locations = @[@0.0, @0.65, @1.0];
-        _bottomCausticLayer.startPoint = CGPointMake(0.5, 0.54);
+        _bottomCausticLayer.locations = @[@0.0, @0.60, @1.0];
+        _bottomCausticLayer.startPoint = CGPointMake(0.5, 0.52);
         _bottomCausticLayer.endPoint = CGPointMake(0.5, 1.0);
         [_clipLayer addSublayer:_bottomCausticLayer];
 
+        // 外棱镜面反光（左上主高光 + 右下二次折射反光）
         _outerRefractionGradient = [CAGradientLayer layer];
-        _outerRefractionGradient.locations = @[@0.0, @0.22, @0.78, @1.0];
+        _outerRefractionGradient.locations = @[@0.0, @0.26, @0.52, @0.76, @1.0];
         _outerRefractionGradient.startPoint = CGPointMake(0.0, 0.0);
         _outerRefractionGradient.endPoint = CGPointMake(1.0, 1.0);
         _outerRefractionMask = [CAShapeLayer layer];
         _outerRefractionMask.fillColor = [UIColor clearColor].CGColor;
         _outerRefractionMask.strokeColor = [UIColor whiteColor].CGColor;
-        _outerRefractionMask.lineWidth = 0.5;
+        _outerRefractionMask.lineWidth = 1.4;
         _outerRefractionGradient.mask = _outerRefractionMask;
         [_clipLayer addSublayer:_outerRefractionGradient];
+
+        // 内壁倒角微光圈（营造厚玻璃立体感）
+        _innerBevelGradient = [CAGradientLayer layer];
+        _innerBevelGradient.locations = @[@0.0, @0.38, @0.72, @1.0];
+        _innerBevelGradient.startPoint = CGPointMake(0.5, 0.0);
+        _innerBevelGradient.endPoint = CGPointMake(0.5, 1.0);
+        _innerBevelMask = [CAShapeLayer layer];
+        _innerBevelMask.fillColor = [UIColor clearColor].CGColor;
+        _innerBevelMask.strokeColor = [UIColor whiteColor].CGColor;
+        _innerBevelMask.lineWidth = 1.0;
+        _innerBevelGradient.mask = _innerBevelMask;
+        [_clipLayer addSublayer:_innerBevelGradient];
 
         [self refreshOpticalLayers];
     }
@@ -969,7 +986,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 - (void)syncWithGlobalParams:(UIColor *)tintColor {
     BOOL chatGlass = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLInputGlassTag || self.tag == kWCLChatBtnTag);
     CGFloat norm = wcl_normalizedRefraction();
-    self.refractionNorm = chatGlass ? MAX(0.60, norm) : norm;
+    self.refractionNorm = chatGlass ? MAX(0.65, norm) : MAX(0.55, norm);
     self.blurRadius = MAX(0.0, gPrefs.blurRadius);
     self.transparentMode = gPrefs.transparentMode;
     self.meshEnabled = (gPrefs.meshEnabled || chatGlass);
@@ -981,35 +998,54 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 }
 
 - (void)refreshOpticalLayers {
-    CGFloat r = MAX(0.0, MIN(1.0, self.refractionNorm));
+    CGFloat r = MAX(0.35, MIN(1.0, self.refractionNorm));
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    CGFloat scale = MAX([UIScreen mainScreen].scale, 1.0);
 
-    CGFloat topAlpha  = (dark ? 0.08 : 0.14) * r;
-    CGFloat botAlpha  = (dark ? 0.04 : 0.06) * r;
-    CGFloat rimBright = (dark ? 0.24 : 0.36) * r;
-    CGFloat rimSec    = (dark ? 0.12 : 0.18) * r;
-    CGFloat rimMid    = (dark ? 0.02 : 0.04) * r;
+    // 强化顶部弧面高光与底部焦散反光
+    CGFloat topAlpha   = (dark ? 0.22 : 0.38) * r;
+    CGFloat botAlpha   = (dark ? 0.12 : 0.20) * r;
+
+    // 强化外棱玻璃反光（左上角亮、中间透、右下角二次反光）
+    CGFloat rimBright  = (dark ? 0.65 : 0.90) * r;
+    CGFloat rimSec     = (dark ? 0.42 : 0.62) * r;
+    CGFloat rimMid     = (dark ? 0.10 : 0.16) * r;
+
+    // 内壁倒角反光
+    CGFloat bevelTop   = (dark ? 0.28 : 0.48) * r;
+    CGFloat bevelBot   = (dark ? 0.16 : 0.26) * r;
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     self.topGlossLayer.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:topAlpha].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:topAlpha * 0.22].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:topAlpha * 0.28].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
     ];
     self.bottomCausticLayer.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:botAlpha * 0.4].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:botAlpha * 0.45].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:botAlpha].CGColor
     ];
     self.outerRefractionGradient.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:rimBright].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:rimMid].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.04].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:rimMid].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:rimSec].CGColor
     ];
-    self.outerRefractionMask.lineWidth = MAX(0.5, 1.2 / scale);
+    self.outerRefractionMask.lineWidth = 1.4;
+
+    self.innerBevelGradient.colors = @[
+        (id)[UIColor colorWithWhite:1.0 alpha:bevelTop].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:bevelBot].CGColor
+    ];
+    self.innerBevelMask.lineWidth = 1.0;
+
+    if (self.enableShadow) {
+        self.layer.shadowOpacity = dark ? 0.32f : 0.14f;
+    }
     [CATransaction commit];
     self.appliedRefract = r;
 }
@@ -1134,6 +1170,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         self.appliedBounds = self.bounds;
         self.appliedRadius = radius;
         self.appliedShadow = self.enableShadow;
+        BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -1150,20 +1187,28 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         self.tintOverlayLayer.frame = self.clipLayer.bounds;
         self.topGlossLayer.frame = self.clipLayer.bounds;
         self.bottomCausticLayer.frame = self.clipLayer.bounds;
+
         self.outerRefractionGradient.frame = self.clipLayer.bounds;
         self.outerRefractionMask.frame = self.clipLayer.bounds;
-
         CGFloat outerInset = self.outerRefractionMask.lineWidth * 0.5;
         CGRect outerRect = CGRectInset(self.clipLayer.bounds, outerInset, outerInset);
         if (!CGRectIsEmpty(outerRect)) {
-            self.outerRefractionMask.path = [UIBezierPath bezierPathWithRoundedRect:outerRect cornerRadius:radius].CGPath;
+            self.outerRefractionMask.path = [UIBezierPath bezierPathWithRoundedRect:outerRect cornerRadius:MAX(0, radius - outerInset)].CGPath;
+        }
+
+        self.innerBevelGradient.frame = self.clipLayer.bounds;
+        self.innerBevelMask.frame = self.clipLayer.bounds;
+        CGFloat bevelInset = 1.6;
+        CGRect bevelRect = CGRectInset(self.clipLayer.bounds, bevelInset, bevelInset);
+        if (!CGRectIsEmpty(bevelRect)) {
+            self.innerBevelMask.path = [UIBezierPath bezierPathWithRoundedRect:bevelRect cornerRadius:MAX(0, radius - bevelInset)].CGPath;
         }
 
         if (self.enableShadow && radius > 0.0) {
             self.layer.shadowColor = [UIColor blackColor].CGColor;
-            self.layer.shadowOpacity = 0.07;
-            self.layer.shadowOffset = CGSizeMake(0, 3);
-            self.layer.shadowRadius = 7;
+            self.layer.shadowOpacity = dark ? 0.32f : 0.14f;
+            self.layer.shadowOffset = CGSizeMake(0, 4);
+            self.layer.shadowRadius = 10.0;
             self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:radius].CGPath;
         } else {
             self.layer.shadowOpacity = 0.0;
