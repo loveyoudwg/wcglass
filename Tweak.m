@@ -1884,11 +1884,12 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
     CGFloat pillW, pillX;
     if (!CGRectIsEmpty(btnRectInSelf)) {
-        pillW = MAX(44.0, MIN(slotW, CGRectGetWidth(btnRectInSelf) + 16.0));
+        // 收窄滑块宽度至 64pt（不超过 slotW），避免左右两端对齐 midX 时撞到胶囊边界
+        pillW = MIN(64.0, slotW);
         pillX = CGRectGetMidX(btnRectInSelf) - pillW * 0.5;
     } else {
-        pillW = slotW;
-        pillX = innerMinX + index * slotW;
+        pillW = MIN(64.0, slotW);
+        pillX = innerMinX + index * slotW + (slotW - pillW) * 0.5;
     }
 
     if (pillX < innerMinX) pillX = innerMinX;
@@ -2095,7 +2096,7 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     }
 
     CGFloat barHeight = 56.0;
-    CGFloat horizontalMargin = 16.0;
+    CGFloat horizontalMargin = 12.0;
     CGFloat y;
     if (!CGRectIsNull(itemUnion) && CGRectGetHeight(itemUnion) >= 34.0 && CGRectGetHeight(itemUnion) <= 72.0) {
         barHeight = MAX(52.0, MIN(60.0, CGRectGetHeight(itemUnion) + 8.0));
