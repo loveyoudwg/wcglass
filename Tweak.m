@@ -1191,6 +1191,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
             self.backdropLayer.frame = self.clipLayer.bounds;
             self.backdropLayer.cornerRadius = (corners == 0) ? 0.0 : radius;
             self.backdropLayer.maskedCorners = corners;
+            self.backdropLayer.allowsEdgeAntialiasing = !isSplit;
         }
         self.tintOverlayLayer.frame = self.clipLayer.bounds;
         self.topGlossLayer.frame = self.clipLayer.bounds;
