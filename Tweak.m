@@ -4174,7 +4174,37 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
         : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
     [glass syncWithGlobalParams:tint];
     glass.maxCornerRadius = isPay ? 22.0 : 20.0;
-
+// 自动检测微信长文字/长网址拆分的上/中/下分段（优先读取 SubViewModel，其次按贴边几何判断）
+    WCLBubbleSegment segMode = WCLBubbleSegmentSingle;
+    if (!isPay) {
+        BOOL resolvedByVM = NO;
+        id vm = wcl_safeCallObjectNoArg(cellView, "viewModel");
+        if (vm && [NSStringFromClass([vm class]) containsString:@"SubViewModel"]) {
+            id parent = wcl_safeCallObjectNoArg(vm, "parentModel") ?: wcl_safeObjectIvar(vm, "m_parentModel");
+            id subs = parent ? (wcl_safeCallObjectNoArg(parent, "subViewModels") ?: wcl_safeObjectIvar(parent, "m_subViewModels")) : nil;
+            if ([subs isKindOfClass:[NSArray class]] && ((NSArray *)subs).count > 1) {
+                NSUInteger idx = [(NSArray *)subs indexOfObject:vm];
+                if (idx != NSNotFound) {
+                    resolvedByVM = YES;
+                    if (idx == 0) segMode = WCLBubbleSegmentTop;
+                    else if (idx == ((NSArray *)subs).count - 1) segMode = WCLBubbleSegmentBottom;
+                    else segMode = WCLBubbleSegmentMiddle;
+                }
+            }
+        }
+        if (!resolvedByVM) {
+            CGFloat cellH = CGRectGetHeight(cellView.bounds);
+            BOOL touchesTop = (CGRectGetMinY(bubbleInCell) <= 2.0);
+            BOOL touchesBot = (CGRectGetMaxY(bubbleInCell) >= cellH - 2.0);
+            if (touchesTop && touchesBot) segMode = WCLBubbleSegmentMiddle;
+            else if (touchesBot) segMode = WCLBubbleSegmentTop;
+            else if (touchesTop) segMode = WCLBubbleSegmentBottom;
+        }
+    }
+    if (glass.segmentMode != segMode) {
+        glass.segmentMode = segMode;
+        [glass setNeedsLayout];
+    }
     CGRect target = rawFrame;
     if (!usedFallback && CGRectGetWidth(target) >= 44.0) {
         if (isOutgoing) {
