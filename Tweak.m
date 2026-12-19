@@ -5,7 +5,7 @@
 #import <math.h>
 #import <stdlib.h>
 
-// LiquidGlass 3.1 — 已替换为新版悬浮椭圆底栏 (WCDFloatingTabBarView)，保留其余全部功能。
+// LiquidGlass 3.1 — 悬浮椭圆底栏 (底栏原背景彻底透明 + 顶栏遮罩透明)，保留其余全部功能。
 
 #pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
@@ -108,6 +108,7 @@ static char kWCLNavItemOrigScrollAppKey;
 static char kWCLNavItemOrigCompactAppKey;
 static char kWCLNavBarBusyKey;
 static char kWCLTabLongPressInitKey;
+static char kWCDTabAppearanceKey;
 static char kWCLInputInitKey;
 static char kWCLChatVCInitKey;
 static char kWCLChatVCBusyKey;
@@ -1763,7 +1764,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 
 @end
 
-#pragma mark - 1. 微信主页底栏 (WCDFloatingTabBarView 悬浮椭圆 + 外边框 + 投影 + 跟随滑块)
+#pragma mark - 1. 微信主页底栏 (WCDFloatingTabBarView 悬浮椭圆 + 原背景透明 + 跟随滑块)
 
 @interface WCLActionHelper : NSObject
 + (instancetype)shared;
@@ -1966,7 +1967,23 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
 
     if (!wcd_isWeChatMainTabBar(self) || CGRectIsEmpty(self.bounds)) return;
 
-    // 绑定长按底栏呼出设置面板
+    // 1. 仅初始化一次透明外观与长按手势（防止重复赋值触发 layoutSubviews 死循环）
+    if (!objc_getAssociatedObject(self, &kWCDTabAppearanceKey)) {
+        objc_setAssociatedObject(self, &kWCDTabAppearanceKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        self.translucent = YES;
+        self.opaque = NO;
+        self.backgroundImage = wcl_clearImage();
+        self.shadowImage = wcl_clearImage();
+        if (@available(iOS 15.0, *)) {
+            UITabBarAppearance *app = [[UITabBarAppearance alloc] init];
+            [app configureWithTransparentBackground];
+            app.backgroundColor = [UIColor clearColor];
+            app.shadowColor = [UIColor clearColor];
+            self.standardAppearance = app;
+            self.scrollEdgeAppearance = app;
+        }
+    }
+
     if (!objc_getAssociatedObject(self, &kWCLTabLongPressInitKey)) {
         objc_setAssociatedObject(self, &kWCLTabLongPressInitKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:[WCLActionHelper shared] action:@selector(handleTabLongPress:)];
@@ -1974,24 +1991,33 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         [self addGestureRecognizer:lp];
     }
 
-    if (self.clipsToBounds) {
-        self.clipsToBounds = NO;
-    }
-    if (self.backgroundColor != [UIColor clearColor]) {
-        self.backgroundColor = [UIColor clearColor];
+    if (self.clipsToBounds) self.clipsToBounds = NO;
+    if (self.backgroundColor != [UIColor clearColor]) self.backgroundColor = [UIColor clearColor];
+    if (self.superview && [NSStringFromClass([self.superview class]) containsString:@"TabBar"]) {
+        wcl_setBgClearedByUs(self.superview, YES);
     }
 
+    // 2. 彻底隐藏系统 _UIBarBackground、毛玻璃层及微信自带全宽底图
+    CGFloat barW = CGRectGetWidth(self.bounds);
     for (UIView *subview in self.subviews) {
         if (subview.tag == kWCDFloatingBarTag) continue;
         NSString *clsName = NSStringFromClass([subview class]);
-        if ([clsName isEqualToString:@"_UIBarBackground"] ||
-            [clsName containsString:@"Background"] ||
-            [clsName containsString:@"GlassBG"]) {
+        if ([clsName isEqualToString:@"UITabBarButton"] || [clsName containsString:@"TabBarItemView"]) continue;
+
+        BOOL isNativeBg = ([clsName isEqualToString:@"_UIBarBackground"] ||
+                           [clsName containsString:@"Background"] ||
+                           [clsName containsString:@"Backdrop"] ||
+                           [clsName containsString:@"VisualEffect"] ||
+                           [clsName containsString:@"GlassBG"] ||
+                           [subview isKindOfClass:[UIVisualEffectView class]] ||
+                           ([subview isKindOfClass:[UIImageView class]] && CGRectGetWidth(subview.frame) >= barW - 8.0));
+        if (isNativeBg) {
             if (!subview.hidden) subview.hidden = YES;
             if (subview.alpha > 0.0) subview.alpha = 0.0;
         }
     }
 
+    // 3. 悬浮椭圆底栏布局
     WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
     if (!floatingView) {
         floatingView = [[WCDFloatingTabBarView alloc] initWithFrame:CGRectZero];
@@ -2007,7 +2033,7 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
 
     CGRect pillFrame = CGRectMake(horizontalMargin,
                                   y,
-                                  MAX(0, CGRectGetWidth(self.bounds) - horizontalMargin * 2.0),
+                                  MAX(0, barW - horizontalMargin * 2.0),
                                   barHeight);
 
     if (!CGRectEqualToRect(floatingView.frame, pillFrame)) {
@@ -2017,7 +2043,7 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         [self sendSubviewToBack:floatingView];
     }
 
-    // 严格分开统计系统按钮与微信自定义按钮，避免重复计数
+    // 4. 严格分开统计系统按钮与微信自定义按钮，避免重复计数
     NSInteger itemCount = (NSInteger)self.items.count;
     NSMutableArray<UIView *> *sysButtons = [NSMutableArray array];
     NSMutableArray<UIView *> *customButtons = [NSMutableArray array];
@@ -2031,7 +2057,6 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         }
     }
 
-    // 仅当数量与 self.items.count 一致时才重新排布按钮位置
     NSArray<UIView *> *targetGroup = nil;
     if ((NSInteger)customButtons.count == itemCount) {
         targetGroup = customButtons;
@@ -2056,7 +2081,6 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
         }
     }
 
-    // 滑块始终严格按 self.items.count（4 个）计算宽度与偏移
     [floatingView moveIndicatorToIndex:wcd_selectedIndexForTabBar(self)
                                  count:(itemCount > 0 ? itemCount : 4)
                               animated:NO];
@@ -2119,6 +2143,27 @@ static void (*orig_moreVCViewDidAppear)(id, SEL, BOOL) = NULL;
 static void (*orig_moreVCViewDidLayout)(id, SEL) = NULL;
 static void (*orig_moreVCViewWillDisappear)(id, SEL, BOOL) = NULL;
 static void (*orig_navBarLayoutSubviews)(id, SEL) = NULL;
+static void (*orig_edgeEffectLayout)(id, SEL) = NULL;
+static void (*orig_softEdgeEffectLayout)(id, SEL) = NULL;
+static void (*orig_hardEdgeEffectLayout)(id, SEL) = NULL;
+
+static void wcl_hideNavEdgeEffectView(UIView *v) {
+    BOOL hide = (gPrefs.masterEnabled && gPrefs.navHideBg);
+    wcl_setViewHiddenByUs(v, hide);
+    if (hide) wcl_setBgClearedByUs(v, YES);
+}
+static void wcl_edgeEffectLayout(UIView *self, SEL _cmd) {
+    if (orig_edgeEffectLayout) orig_edgeEffectLayout(self, _cmd);
+    wcl_hideNavEdgeEffectView(self);
+}
+static void wcl_softEdgeEffectLayout(UIView *self, SEL _cmd) {
+    if (orig_softEdgeEffectLayout) orig_softEdgeEffectLayout(self, _cmd);
+    wcl_hideNavEdgeEffectView(self);
+}
+static void wcl_hardEdgeEffectLayout(UIView *self, SEL _cmd) {
+    if (orig_hardEdgeEffectLayout) orig_hardEdgeEffectLayout(self, _cmd);
+    wcl_hideNavEdgeEffectView(self);
+}
 
 static void wcl_applyGlobalBgToVC(UIViewController *vc, BOOL forceClearTable) {
     if (!vc || !vc.isViewLoaded || CGRectIsEmpty(vc.view.bounds)) return;
@@ -2219,20 +2264,27 @@ static void wcl_clearNavBarBackgroundViews(UINavigationBar *navBar, BOOL clear) 
         if (![navBar.barTintColor isEqual:[UIColor clearColor]]) navBar.barTintColor = [UIColor clearColor];
         navBar.layer.backgroundColor = [UIColor clearColor].CGColor;
     }
+    CGFloat navW = CGRectGetWidth(navBar.bounds);
     for (UIView *sub in navBar.subviews) {
         if (sub.tag == kWCLNavLeftGlassTag || sub.tag == kWCLNavRightGlassTag) continue;
         NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"ContentView"] || [cls containsString:@"ButtonBar"] || [cls containsString:@"TitleView"]) continue;
+        if ([cls containsString:@"ContentView"] || [cls containsString:@"ButtonBar"] ||
+            [cls containsString:@"TitleView"] || [sub isKindOfClass:[UIControl class]] ||
+            [sub isKindOfClass:[UILabel class]]) {
+            continue;
+        }
+        BOOL isWideOverlay = (navW > 0 && CGRectGetWidth(sub.frame) >= navW * 0.70);
         BOOL isBg = ([cls containsString:@"BarBackground"] ||
                      [cls containsString:@"Backdrop"] ||
                      [cls containsString:@"VisualEffect"] ||
                      [cls containsString:@"EdgeEffect"] ||
+                     [cls containsString:@"SoftEdge"] ||
                      [cls containsString:@"HardEdge"] ||
                      [cls containsString:@"BarBg"] ||
                      [cls containsString:@"Shadow"] ||
                      [cls containsString:@"Background"] ||
                      [sub isKindOfClass:[UIVisualEffectView class]] ||
-                     ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= CGRectGetWidth(navBar.bounds) * 0.70));
+                     isWideOverlay);
         if (isBg) {
             wcl_setViewHiddenByUs(sub, clear);
             if (clear) {
@@ -2313,11 +2365,11 @@ static void wcl_applyMainTabNavTransparent(UIViewController *vc) {
             }
             if (CGRectGetMinY(sub.frame) <= 4.0 && CGRectGetHeight(sub.frame) <= 135.0 && CGRectGetWidth(sub.frame) >= viewW - 12.0) {
                 NSString *sCls = NSStringFromClass([sub class]);
-                if ([sCls containsString:@"EdgeEffect"] || [sCls containsString:@"HardEdge"] ||
-                    [sCls containsString:@"NavBar"] || [sCls containsString:@"BarBackground"] ||
-                    [sCls containsString:@"TopBar"] || [sCls containsString:@"VisualEffect"] ||
-                    [sCls containsString:@"NavBg"] || [sCls containsString:@"Backdrop"] ||
-                    [sub isKindOfClass:[UIVisualEffectView class]] ||
+                if ([sCls containsString:@"EdgeEffect"] || [sCls containsString:@"SoftEdge"] ||
+                    [sCls containsString:@"HardEdge"] || [sCls containsString:@"NavBar"] ||
+                    [sCls containsString:@"BarBackground"] || [sCls containsString:@"TopBar"] ||
+                    [sCls containsString:@"VisualEffect"] || [sCls containsString:@"NavBg"] ||
+                    [sCls containsString:@"Backdrop"] || [sub isKindOfClass:[UIVisualEffectView class]] ||
                     (sub.subviews.count == 0 && ![sub isKindOfClass:[UILabel class]] && ![sub isKindOfClass:[UIControl class]])) {
                     wcl_setViewHiddenByUs(sub, YES);
                     wcl_setBgClearedByUs(sub, YES);
@@ -4254,7 +4306,7 @@ static void wcl_initHooks(void) {
     @autoreleasepool {
         wcl_loadPrefs();
 
-        // 1. 微信主页底栏 (WCDFloatingTabBarView 悬浮椭圆 + 外边框 + 投影 + 跟随滑块)
+        // 1. 微信主页底栏 (WCDFloatingTabBarView 悬浮椭圆 + 原背景透明 + 跟随滑块)
         Class tabBarClass = [UITabBar class];
         WCDSwizzleInstanceMethod(tabBarClass, @selector(layoutSubviews), @selector(wcd_layoutSubviews));
         WCDSwizzleInstanceMethod(tabBarClass, @selector(setSelectedItem:), @selector(wcd_setSelectedItem:));
@@ -4263,6 +4315,10 @@ static void wcl_initHooks(void) {
         wcl_hookVoidNoArgMethod("UINavigationBar", @selector(layoutSubviews), (IMP)wcl_navBarLayoutSubviews, (IMP *)&orig_navBarLayoutSubviews);
         wcl_hookVoidObjMethod("UINavigationBar", @selector(setBackgroundColor:), (IMP)wcl_navBarSetBgColor, (IMP *)&orig_navBarSetBgColor);
         wcl_hookVoidObjMethod("UINavigationBar", @selector(setBarTintColor:), (IMP)wcl_navBarSetBarTintColor, (IMP *)&orig_navBarSetBarTintColor);
+        wcl_hookVoidNoArgMethod("MMNavigationBarEdgeEffectView", @selector(layoutSubviews), (IMP)wcl_edgeEffectLayout, (IMP *)&orig_edgeEffectLayout);
+        wcl_hookVoidNoArgMethod("MMNavigationBarSoftEdgeEffectView", @selector(layoutSubviews), (IMP)wcl_softEdgeEffectLayout, (IMP *)&orig_softEdgeEffectLayout);
+        wcl_hookVoidNoArgMethod("MMNavigationBarHardEdgeEffectView", @selector(layoutSubviews), (IMP)wcl_hardEdgeEffectLayout, (IMP *)&orig_hardEdgeEffectLayout);
+
         Class mmNavBarCls = NSClassFromString(@"MMUINavigationBar");
         if (mmNavBarCls && wcl_classDefinesOwnMethod(mmNavBarCls, @selector(layoutSubviews))) {
             wcl_hookVoidNoArgMethod("MMUINavigationBar", @selector(layoutSubviews), (IMP)wcl_mmNavBarLayoutSubviews, (IMP *)&orig_mmNavBarLayoutSubviews);
