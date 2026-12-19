@@ -1,304 +1,186 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
+#import <math.h>
+#import <stdlib.h>
 
-#pragma mark - 悬浮椭圆底栏视图 (适配 iOS 16+，自带外边框、投影与跟随滑块)
+// LiquidGlass 3.1 — 已替换为新版悬浮椭圆底栏 (WCDFloatingTabBarView)，保留其余全部功能。
 
-@interface WCDFloatingTabBarView : UIView
-@property (nonatomic, strong) UIVisualEffectView *blurView;
-@property (nonatomic, strong) UIView *tintOverlay;
-@property (nonatomic, strong) UIView *selectionIndicator;
-@property (nonatomic, strong) CAShapeLayer *borderLayer;
-@property (nonatomic, assign) NSInteger selectedIndex;
-@property (nonatomic, assign) NSInteger itemCount;
-- (void)updateAppearance;
-- (void)moveIndicatorToIndex:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated;
-@end
+#pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
-@implementation WCDFloatingTabBarView
+typedef struct {
+    CGPoint from;
+    struct { CGFloat x, y, z; } to;
+} WCLMeshVertex;
 
-- (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        self.userInteractionEnabled = NO;
-        self.backgroundColor = [UIColor clearColor];
-        self.clipsToBounds = NO;
-        _selectedIndex = 0;
-        _itemCount = 4;
+typedef struct {
+    unsigned int indices[4];
+    float w[4];
+} WCLMeshFace;
 
-        // iOS 16+ 稳定毛玻璃底座
-        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial];
-        _blurView = [[UIVisualEffectView alloc] initWithEffect:blur];
-        _blurView.clipsToBounds = YES;
-        _blurView.layer.cornerCurve = kCACornerCurveContinuous;
-        [self addSubview:_blurView];
+typedef NS_ENUM(NSInteger, WCLBubbleKind) {
+    WCLBubbleKindSkip = 0,
+    WCLBubbleKindNormal,
+    WCLBubbleKindPay
+};
 
-        // 磨砂底色层（控制椭圆整体的实体感，避免过透）
-        _tintOverlay = [[UIView alloc] initWithFrame:CGRectZero];
-        _tintOverlay.userInteractionEnabled = NO;
-        [_blurView.contentView addSubview:_tintOverlay];
+#pragma mark - Preference Keys (液态玻璃 3.1)
 
-        // 选中跟随阴影胶囊
-        _selectionIndicator = [[UIView alloc] initWithFrame:CGRectZero];
-        _selectionIndicator.userInteractionEnabled = NO;
-        _selectionIndicator.layer.cornerCurve = kCACornerCurveContinuous;
-        [_blurView.contentView addSubview:_selectionIndicator];
+// 界面总开关 & 液态玻璃核心参数
+static NSString *const kWCLMasterEnabledKey       = @"WCL2_Master_Enabled";
+static NSString *const kWCLTransparentModeKey     = @"WCL2_TransparentMode";
+static NSString *const kWCLGlassLightColorKey     = @"WCL2_GlassLightColor";
+static NSString *const kWCLGlassDarkColorKey      = @"WCL2_GlassDarkColor";
+static NSString *const kWCLGlassColorAlphaKey     = @"WCL2_GlassColorAlpha";
+static NSString *const kWCLGlassRefractionKey     = @"WCL2_GlassRefraction";
+static NSString *const kWCLGlassBlurRadiusKey     = @"WCL2_GlassBlurRadius";
 
-        // 外椭圆描边（置于最顶层）
-        _borderLayer = [CAShapeLayer layer];
-        _borderLayer.fillColor = [UIColor clearColor].CGColor;
-        _borderLayer.zPosition = 999;
-        [self.layer addSublayer:_borderLayer];
+// 聊天界面
+static NSString *const kWCLBubbleEnabledKey       = @"WCL2_Bubble_Enabled";
+static NSString *const kWCLBubbleInLightBgKey     = @"WCL2_Bubble_InLightBg";
+static NSString *const kWCLBubbleInDarkBgKey      = @"WCL2_Bubble_InDarkBg";
+static NSString *const kWCLBubbleOutLightBgKey    = @"WCL2_Bubble_OutLightBg";
+static NSString *const kWCLBubbleOutDarkBgKey     = @"WCL2_Bubble_OutDarkBg";
+static NSString *const kWCLBubbleBgAlphaKey       = @"WCL2_Bubble_BgAlpha";
 
-        if (@available(iOS 17.0, *)) {
-            __weak typeof(self) weakSelf = self;
-            [self registerForTraitChanges:@[[UITraitUserInterfaceStyle class]]
-                              withHandler:^(__kindof id<UITraitEnvironment> env, UITraitCollection *prev) {
-                [weakSelf updateAppearance];
-            }];
-        }
+static NSString *const kWCLBubbleInLightTextKey   = @"WCL2_Bubble_InLightText";
+static NSString *const kWCLBubbleInDarkTextKey    = @"WCL2_Bubble_InDarkText";
+static NSString *const kWCLBubbleOutLightTextKey  = @"WCL2_Bubble_OutLightText";
+static NSString *const kWCLBubbleOutDarkTextKey   = @"WCL2_Bubble_OutDarkText";
 
-        [self updateAppearance];
-    }
-    return self;
+static NSString *const kWCLInputHideBgKey         = @"WCL2_Input_HideBg";
+static NSString *const kWCLInputGlassifyKey       = @"WCL2_Input_Glassify";
+static NSString *const kWCLMenuGlassEnabledKey    = @"WCL2_ContextMenu_Glass";
+
+// 其他设置
+static NSString *const kWCLGlobalBgEnabledKey     = @"WCL2_GlobalBg_Enabled";
+static NSString *const kWCLNavHideBgKey           = @"WCL2_Nav_HideBg";
+static NSString *const kWCLNavGradientKey         = @"WCL2_Nav_Gradient";
+static NSString *const kWCLNavGlassifyKey         = @"WCL2_Nav_Glassify";
+static NSString *const kWCLSearchHideBgKey        = @"WCL2_Search_HideBg";
+static NSString *const kWCLMeshEnabledKey         = @"WCL2_MeshRefract_Enabled";
+
+static NSString *const kWCLSettingsChangedNote    = @"WCLiquidGlass2SettingsDidChange";
+
+// View Tags
+static const NSInteger kWCDFloatingBarTag    = 0x57434409;
+static const NSInteger kWCLBubbleGlassTag    = 952718;
+static const NSInteger kWCLInputGlassTag     = 952719;
+static const NSInteger kWCLChatBtnTag        = 952721;
+static const NSInteger kWCLNavLeftGlassTag   = 952725;
+static const NSInteger kWCLNavRightGlassTag  = 952726;
+static const NSInteger kWCLNavTitleTag       = 952727;
+static const NSInteger kWCLNavGradTag        = 952728;
+static const NSInteger kWCLGlobalBgTag       = 952729;
+static const NSInteger kWCLMenuGlassTag      = 952730;
+static const NSInteger kWCLSearchGlassTag    = 952731;
+
+// Unique Associated Object Keys
+static char kWCLHiddenByUsKey;
+static char kWCLOrigAlphaKey;
+static char kWCLOrigHiddenKey;
+static char kWCLOrigClipsToBoundsKey;
+static char kWCLOrigOpaqueKey;
+static char kWCLOrigEffectKey;
+static char kWCLVisualEffectModifiedKey;
+static char kWCLOrigLayerHiddenKey;
+static char kWCLOrigLayerContentsKey;
+static char kWCLOrigLayerBorderWidthKey;
+static char kWCLOrigLayerBorderColorKey;
+static char kWCLOrigLayerShadowOpacityKey;
+static char kWCLOrigNavBgColorKey;
+static char kWCLOrigNavBarTintColorKey;
+static char kWCLOrigNavOpaqueKey;
+static char kWCLOrigNavLayerBgColorKey;
+static char kWCLOrigWallpaperContentModeKey;
+static char kWCLOrigWallpaperSuperviewFrameKey;
+static char kWCLOrigVCEdgesForExtendedLayoutKey;
+static char kWCLOrigVCExtendedLayoutOpaqueBarsKey;
+static char kWCLOrigImgKey;
+static char kWCLOrigHiImgKey;
+static char kWCLOrigBgColorKey;
+static char kWCLOrigTextColorKey;
+static char kWCLHiddenLayerKey;
+static char kWCLOrigLayerBgKey;
+static char kWCLNavItemOrigStdAppKey;
+static char kWCLNavItemOrigScrollAppKey;
+static char kWCLNavItemOrigCompactAppKey;
+static char kWCLNavBarBusyKey;
+static char kWCLTabLongPressInitKey;
+static char kWCLInputInitKey;
+static char kWCLChatVCInitKey;
+static char kWCLChatVCBusyKey;
+static char kWCLNavOrigSavedKey;
+static char kWCLNavOrigTransKey;
+static char kWCLNavOrigBgImgKey;
+static char kWCLNavOrigShImgKey;
+static char kWCLNavOrigStdAppKey;
+static char kWCLNavOrigScrollAppKey;
+static char kWCLNavOrigCompactAppKey;
+static char kWCLNavOrigTitleViewKey;
+static char kWCLGlobalBgHookInitKey;
+static char kWCLSectionTagKey;
+static char kWCLOrigWallpaperFrameKey;
+static char kWCLBlockedBubbleKey;
+static char kWCLInputBusyKey;
+
+#pragma mark - Color & Hex Helpers
+
+static UIColor *wcl_colorFromHex(NSString *hex, UIColor *fallback) {
+    if (![hex isKindOfClass:[NSString class]]) return fallback;
+    NSString *clean = [[hex stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] uppercaseString];
+    if ([clean hasPrefix:@"#"]) clean = [clean substringFromIndex:1];
+    if (clean.length != 6) return fallback;
+    unsigned int rgb = 0;
+    if (![[NSScanner scannerWithString:clean] scanHexInt:&rgb]) return fallback;
+    return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
+                           green:((rgb >> 8) & 0xFF) / 255.0
+                            blue:(rgb & 0xFF) / 255.0
+                           alpha:1.0];
 }
 
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    if (CGRectIsEmpty(self.bounds)) return;
-
-    CGFloat radius = CGRectGetHeight(self.bounds) * 0.5;
-    self.blurView.frame = self.bounds;
-    self.blurView.layer.cornerRadius = radius;
-    self.tintOverlay.frame = self.blurView.bounds;
-
-    // 外椭圆边框路径
-    CGRect borderRect = CGRectInset(self.bounds, 0.5, 0.5);
-    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:borderRect cornerRadius:MAX(0, radius - 0.5)];
-    self.borderLayer.frame = self.bounds;
-    self.borderLayer.path = borderPath.CGPath;
-    self.borderLayer.lineWidth = 1.0;
-
-    // 整体悬浮投影路径
-    UIBezierPath *shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:radius];
-    self.layer.shadowPath = shadowPath.CGPath;
-
-    [self moveIndicatorToIndex:self.selectedIndex count:self.itemCount animated:NO];
-}
-
-- (void)moveIndicatorToIndex:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated {
-    if (count <= 0 || CGRectIsEmpty(self.bounds)) return;
-    if (index < 0 || index >= count) index = 0;
-
-    self.selectedIndex = index;
-    self.itemCount = count;
-
-    CGFloat insetX = 4.0;
-    CGFloat insetY = 4.0;
-    CGFloat itemWidth = CGRectGetWidth(self.bounds) / (CGFloat)count;
-    CGRect targetFrame = CGRectMake(index * itemWidth + insetX,
-                                    insetY,
-                                    MAX(0, itemWidth - insetX * 2.0),
-                                    MAX(0, CGRectGetHeight(self.bounds) - insetY * 2.0));
-    CGFloat indicatorRadius = CGRectGetHeight(targetFrame) * 0.5;
-
-    void (^applyFrame)(void) = ^{
-        self.selectionIndicator.frame = targetFrame;
-        self.selectionIndicator.layer.cornerRadius = indicatorRadius;
-        self.selectionIndicator.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.selectionIndicator.bounds
-                                                                              cornerRadius:indicatorRadius].CGPath;
-    };
-
-    if (animated) {
-        [UIView animateWithDuration:0.36
-                              delay:0
-             usingSpringWithDamping:0.80
-              initialSpringVelocity:0.6
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                         animations:applyFrame
-                         completion:nil];
-    } else {
-        applyFrame();
-    }
-}
-
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-implementations"
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
-    [super traitCollectionDidChange:previousTraitCollection];
-    if (@available(iOS 17.0, *)) return;
-    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
-        [self updateAppearance];
-    }
-}
-#pragma clang diagnostic pop
-
-- (void)updateAppearance {
-    BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-
-    // 磨砂灰底色：确保外侧椭圆清晰可见
-    self.tintOverlay.backgroundColor = isDark
-        ? [UIColor colorWithWhite:0.15 alpha:0.82]
-        : [UIColor colorWithWhite:0.88 alpha:0.78];
-
-    // 外椭圆描边
-    self.borderLayer.strokeColor = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.26].CGColor
-        : [UIColor colorWithWhite:0.0 alpha:0.14].CGColor;
-
-    // 底部悬浮投影
-    self.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.layer.shadowOpacity = isDark ? 0.45f : 0.22f;
-    self.layer.shadowRadius = 15.0;
-    self.layer.shadowOffset = CGSizeMake(0, 6);
-
-    // 选中阴影胶囊
-    self.selectionIndicator.backgroundColor = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.18]
-        : [UIColor colorWithWhite:0.0 alpha:0.10];
-    self.selectionIndicator.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.selectionIndicator.layer.shadowOpacity = isDark ? 0.30f : 0.12f;
-    self.selectionIndicator.layer.shadowRadius = 6.0;
-    self.selectionIndicator.layer.shadowOffset = CGSizeMake(0, 2);
-}
-
-@end
-
-#pragma mark - Hook UITabBar (通用兼容微信 8.0.80 / 8.0.81+)
-
-static const NSInteger kWCDFloatingBarTag = 0x57434409;
-
-static BOOL wcd_isWeChatMainTabBar(UITabBar *tabBar) {
-    NSString *clsName = NSStringFromClass([tabBar class]);
-    // 兼容 MMTabBar 以及微信可能使用的其他主底栏子类，同时要求至少有 3 个 Tab
-    if ([clsName containsString:@"MMTabBar"] || [clsName isEqualToString:@"UITabBar"]) {
-        return tabBar.items.count >= 3;
-    }
-    return NO;
-}
-
-static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
-    if (!tabBar.selectedItem || tabBar.items.count == 0) return 0;
-    NSUInteger idx = [tabBar.items indexOfObject:tabBar.selectedItem];
-    return (idx == NSNotFound) ? 0 : (NSInteger)idx;
-}
-
-@implementation UITabBar (WCDFloatingGlass)
-
-- (void)wcd_layoutSubviews {
-    [self wcd_layoutSubviews];
-
-    if (!wcd_isWeChatMainTabBar(self) || CGRectIsEmpty(self.bounds)) return;
-
-    // 清除原生底栏背景、顶部分割线并允许投影溢出
-    self.clipsToBounds = NO;
-    self.backgroundColor = [UIColor clearColor];
-    self.translucent = YES;
-    if (self.backgroundImage == nil || !CGSizeEqualToSize(self.backgroundImage.size, CGSizeMake(1, 1))) {
-        self.backgroundImage = [UIImage new];
-        self.shadowImage = [UIImage new];
-    }
-
-    // 隐藏系统 _UIBarBackground 及微信自带的背景视图
-    for (UIView *subview in self.subviews) {
-        if (subview.tag == kWCDFloatingBarTag) continue;
-        NSString *clsName = NSStringFromClass([subview class]);
-        if ([clsName isEqualToString:@"_UIBarBackground"] ||
-            [clsName containsString:@"Background"] ||
-            [clsName containsString:@"GlassBG"]) {
-            subview.hidden = YES;
-            subview.alpha = 0.0;
+static NSString *wcl_hexFromColor(UIColor *color) {
+    if (!color) return @"#FFFFFF";
+    CGFloat r = 1.0, g = 1.0, b = 1.0, a = 1.0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
+        CGFloat w = 1.0;
+        if ([color getWhite:&w alpha:&a]) {
+            r = g = b = w;
         }
     }
+    int ri = (int)lround(MAX(0.0, MIN(1.0, r)) * 255.0);
+    int gi = (int)lround(MAX(0.0, MIN(1.0, g)) * 255.0);
+    int bi = (int)lround(MAX(0.0, MIN(1.0, b)) * 255.0);
+    return [NSString stringWithFormat:@"#%02X%02X%02X", ri, gi, bi];
+}
 
-    // 获取或创建悬浮椭圆视图
-    WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
-    if (!floatingView) {
-        floatingView = [[WCDFloatingTabBarView alloc] initWithFrame:CGRectZero];
-        floatingView.tag = kWCDFloatingBarTag;
-        [self insertSubview:floatingView atIndex:0];
-    }
-
-    // 计算悬浮椭圆位置（避开底部 Home Indicator）
-    CGFloat bottomInset = self.safeAreaInsets.bottom;
-    CGFloat barHeight = 58.0;
-    CGFloat horizontalMargin = 16.0;
-    CGFloat bottomMargin = (bottomInset > 0) ? (bottomInset - 6.0) : 10.0;
-    CGFloat y = CGRectGetHeight(self.bounds) - bottomMargin - barHeight;
-
-    CGRect pillFrame = CGRectMake(horizontalMargin,
-                                  y,
-                                  MAX(0, CGRectGetWidth(self.bounds) - horizontalMargin * 2.0),
-                                  barHeight);
-
-    floatingView.frame = pillFrame;
-    floatingView.hidden = NO;
-    [self sendSubviewToBack:floatingView];
-
-    // 收集并按 X 坐标排序 Tab 按钮
-    NSMutableArray<UIView *> *tabButtons = [NSMutableArray array];
-    for (UIView *subview in self.subviews) {
-        if (subview.tag == kWCDFloatingBarTag || subview.hidden) continue;
-        NSString *clsName = NSStringFromClass([subview class]);
-        if ([clsName isEqualToString:@"UITabBarButton"] || [clsName containsString:@"TabBarItemView"]) {
-            [tabButtons addObject:subview];
-        }
-    }
-
-    [tabButtons sortUsingComparator:^NSComparisonResult(UIView *v1, UIView *v2) {
-        return [@(CGRectGetMinX(v1.frame)) compare:@(CGRectGetMinX(v2.frame))];
+static UIColor *wcl_dynamicPair(UIColor *lightColor, UIColor *darkColor, CGFloat alpha) {
+    return [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull trait) {
+        UIColor *base = (trait.userInterfaceStyle == UIUserInterfaceStyleDark) ? darkColor : lightColor;
+        return [base colorWithAlphaComponent:MAX(0.0, MIN(1.0, alpha))];
     }];
+}
 
-    NSInteger count = tabButtons.count > 0 ? (NSInteger)tabButtons.count : (NSInteger)self.items.count;
-    if (tabButtons.count > 0) {
-        CGFloat itemWidth = CGRectGetWidth(pillFrame) / (CGFloat)tabButtons.count;
-        for (NSUInteger i = 0; i < tabButtons.count; i++) {
-            UIView *btn = tabButtons[i];
-            btn.frame = CGRectMake(CGRectGetMinX(pillFrame) + i * itemWidth,
-                                   CGRectGetMinY(pillFrame),
-                                   itemWidth,
-                                   barHeight);
+#pragma mark - Global Background Image Storage
+
+static UIImage *gCachedGlobalBgImage = nil;
+static BOOL gGlobalBgLoaded = NO;
+
+static NSString *wcl_globalBgPath(void) {
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    return [doc stringByAppendingPathComponent:@"WCLiquidGlassBG.jpg"];
+}
+
+static UIImage *wcl_globalBgImage(void) {
+    if (!gGlobalBgLoaded) {
+        gGlobalBgLoaded = YES;
+        NSString *path = wcl_globalBgPath();
+        if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
+            gCachedGlobalBgImage = [UIImage imageWithContentsOfFile:path];
         }
     }
-
-    [floatingView moveIndicatorToIndex:wcd_selectedIndexForTabBar(self) count:count animated:NO];
+    return gCachedGlobalBgImage;
 }
 
-- (void)wcd_setSelectedItem:(UITabBarItem *)selectedItem {
-    [self wcd_setSelectedItem:selectedItem];
-
-    if (!wcd_isWeChatMainTabBar(self)) return;
-
-    WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
-    if (floatingView) {
-        NSInteger count = (NSInteger)self.items.count;
-        NSInteger idx = wcd_selectedIndexForTabBar(self);
-        [floatingView moveIndicatorToIndex:idx count:(count > 0 ? count : 4) animated:YES];
-    }
-}
-
-@end
-
-#pragma mark - 安全方法交换入口 (巨魔注入自动执行)
-
-static void WCDSwizzleInstanceMethod(Class cls, SEL origSel, SEL swizSel) {
-    Method origMethod = class_getInstanceMethod(cls, origSel);
-    Method swizMethod = class_getInstanceMethod(cls, swizSel);
-    if (!origMethod || !swizMethod) return;
-
-    BOOL didAdd = class_addMethod(cls, origSel, method_getImplementation(swizMethod), method_getTypeEncoding(swizMethod));
-    if (didAdd) {
-        class_replaceMethod(cls, swizSel, method_getImplementation(origMethod), method_getTypeEncoding(origMethod));
-    } else {
-        method_exchangeImplementations(origMethod, swizMethod);
-    }
-}
-
-__attribute__((constructor))
-static void WCDFloatingTabBarInit(void) {
-    @autoreleasepool {
-        Class tabBarClass = [UITabBar class];
-        WCDSwizzleInstanceMethod(tabBarClass, @selector(layoutSubviews), @selector(wcd_layoutSubviews));
-        WCDSwizzleInstanceMethod(tabBarClass, @selector(setSelectedItem:), @selector(wcd_setSelectedItem:));
-    }
-}
+static void w
