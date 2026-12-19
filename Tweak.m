@@ -841,6 +841,7 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
 @property (nonatomic, strong) CAShapeLayer *outerRefractionMask;
 @property (nonatomic, strong) CAGradientLayer *innerBevelGradient;
 @property (nonatomic, strong) CAShapeLayer *innerBevelMask;
+@property (nonatomic, strong) CAShapeLayer *inputCornerGlossLayer;
 
 @property (nonatomic, assign) BOOL capsuleMode;
 @property (nonatomic, assign) CGFloat maxCornerRadius;
@@ -969,6 +970,15 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         _innerBevelGradient.mask = _innerBevelMask;
         [_clipLayer addSublayer:_innerBevelGradient];
 
+        // 融合 Gemini 的左右月牙弧光：仅用于聊天输入胶囊，避免影响气泡和首页控件。
+        _inputCornerGlossLayer = [CAShapeLayer layer];
+        _inputCornerGlossLayer.fillColor = [UIColor clearColor].CGColor;
+        _inputCornerGlossLayer.lineCap = kCALineCapRound;
+        _inputCornerGlossLayer.shadowColor = [UIColor whiteColor].CGColor;
+        _inputCornerGlossLayer.shadowOffset = CGSizeZero;
+        _inputCornerGlossLayer.contentsScale = [UIScreen mainScreen].scale;
+        [_clipLayer addSublayer:_inputCornerGlossLayer];
+
         [self refreshOpticalLayers];
     }
     return self;
@@ -1042,6 +1052,13 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         (id)[UIColor colorWithWhite:1.0 alpha:bevelBot].CGColor
     ];
     self.innerBevelMask.lineWidth = inputCapsule ? 0.0 : 1.0;
+
+    // 月牙高光只点亮输入栏左右上角；外沿仍由原有渐变折射层负责。
+    self.inputCornerGlossLayer.strokeColor = [UIColor colorWithWhite:1.0
+        alpha:(inputCapsule ? (dark ? 0.34 : 0.62) * r : 0.0)].CGColor;
+    self.inputCornerGlossLayer.lineWidth = 1.6;
+    self.inputCornerGlossLayer.shadowOpacity = inputCapsule ? (dark ? 0.22f : 0.38f) : 0.0f;
+    self.inputCornerGlossLayer.shadowRadius = 2.2;
 
     if (self.enableShadow) {
         self.layer.shadowOpacity = dark ? 0.32f : 0.14f;
@@ -1203,6 +1220,27 @@ static id wcl_buildSaturationColorMatrixFilter(float sat) {
         if (!CGRectIsEmpty(bevelRect)) {
             self.innerBevelMask.path = [UIBezierPath bezierPathWithRoundedRect:bevelRect cornerRadius:MAX(0, radius - bevelInset)].CGPath;
         }
+
+        // Gemini 式左右月牙弧光，沿胶囊上方圆角轻描，不再增加第二条完整内圈。
+        self.inputCornerGlossLayer.frame = self.clipLayer.bounds;
+        UIBezierPath *cornerPath = [UIBezierPath bezierPath];
+        CGFloat width = CGRectGetWidth(self.clipLayer.bounds);
+        CGFloat arcRadius = MAX(4.0, radius - 2.4);
+        if (self.tag == kWCLInputGlassTag && radius >= 8.0 && width >= radius * 2.0) {
+            CGPoint leftCenter = CGPointMake(radius, radius);
+            [cornerPath addArcWithCenter:leftCenter radius:arcRadius
+                              startAngle:(CGFloat)(M_PI * 1.12)
+                                endAngle:(CGFloat)(M_PI * 1.38)
+                               clockwise:YES];
+            CGPoint rightCenter = CGPointMake(width - radius, radius);
+            [cornerPath moveToPoint:CGPointMake(rightCenter.x + arcRadius * cos(M_PI * 1.62),
+                                                rightCenter.y + arcRadius * sin(M_PI * 1.62))];
+            [cornerPath addArcWithCenter:rightCenter radius:arcRadius
+                              startAngle:(CGFloat)(M_PI * 1.62)
+                                endAngle:(CGFloat)(M_PI * 1.88)
+                               clockwise:YES];
+        }
+        self.inputCornerGlossLayer.path = cornerPath.CGPath;
 
         if (self.enableShadow && radius > 0.0) {
             self.layer.shadowColor = [UIColor blackColor].CGColor;
