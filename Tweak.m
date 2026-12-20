@@ -791,6 +791,144 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     return mesh;
 }
 
+// 专用于底栏悬浮镜片：中央 100% 清透无畸变，仅窄边缘折弯背景纹理
+static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat cornerRadius) {
+    if (strength <= 0.01 || size.width < 12.0 || size.height < 12.0) return nil;
+    NSInteger sBucket = (NSInteger)lround(MAX(0.0, MIN(1.0, strength)) * 20.0);
+    if (sBucket <= 0) return nil;
+
+    CGFloat aspect = MAX(0.35, MIN(10.0, size.width / MAX(size.height, 1.0)));
+    NSInteger aBucket = (NSInteger)lround(aspect * 4.0);
+    CGFloat rRatio = MAX(0.10, MIN(0.50, cornerRadius / MAX(MIN(size.width, size.height), 1.0)));
+    NSInteger rBucket = (NSInteger)lround(rRatio * 10.0);
+    NSNumber *cacheKey = @((1 << 24) | (sBucket << 16) | (aBucket << 8) | rBucket);
+
+    static NSMutableDictionary<NSNumber *, id> *lensCache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ lensCache = [NSMutableDictionary dictionary]; });
+
+    id existing = nil;
+    @synchronized (lensCache) { existing = lensCache[cacheKey]; }
+    if (existing) return existing;
+
+    static const CGFloat kU[21] = {
+        0.000, 0.012, 0.028, 0.050, 0.080, 0.120, 0.175, 0.255, 0.365, 0.435,
+        0.500,
+        0.565, 0.635, 0.745, 0.825, 0.880, 0.920, 0.950, 0.972, 0.988, 1.000
+    };
+    static const CGFloat kV[15] = {
+        0.000, 0.016, 0.040, 0.075, 0.120, 0.195, 0.330,
+        0.500,
+        0.670, 0.805, 0.880, 0.925, 0.960, 0.984, 1.000
+    };
+    const int cols = 20;
+    const int rows = 14;
+    const size_t vCount = (size_t)((cols + 1) * (rows + 1));
+    const size_t fCount = (size_t)(cols * rows);
+
+    WCLMeshVertex *verts = (WCLMeshVertex *)calloc(vCount, sizeof(WCLMeshVertex));
+    WCLMeshFace *faces = (WCLMeshFace *)calloc(fCount, sizeof(WCLMeshFace));
+    if (!verts || !faces) {
+        if (verts) free(verts);
+        if (faces) free(faces);
+        return nil;
+    }
+
+    CGFloat qStrength = (CGFloat)sBucket / 20.0;
+    CGFloat H = 100.0;
+    CGFloat W = H * ((CGFloat)aBucket / 4.0);
+    CGFloat R = MIN(W, H) * ((CGFloat)rBucket / 10.0);
+    CGFloat hx = W * 0.5;
+    CGFloat hy = H * 0.5;
+    CGFloat bx = MAX(0.0, hx - R);
+    CGFloat by = MAX(0.0, hy - R);
+    // 窄边折射带：仅在边缘约 26% 区域内折弯纹理，中央保持 0 畸变
+    CGFloat bevel = MIN(MIN(hx, hy) * 0.28, MAX(10.0, R * 0.48));
+    CGFloat maxShiftPx = 22.0 * qStrength;
+
+    size_t vi = 0;
+    for (int y = 0; y <= rows; y++) {
+        for (int x = 0; x <= cols; x++) {
+            CGFloat u = kU[x];
+            CGFloat v = kV[y];
+
+            CGFloat px = (u - 0.5) * W;
+            CGFloat py = (v - 0.5) * H;
+            CGFloat qx = fabs(px) - bx;
+            CGFloat qy = fabs(py) - by;
+
+            CGFloat nx = 0.0, ny = 0.0, distToEdge = 0.0;
+            if (qx > 0.0 && qy > 0.0) {
+                CGFloat len = hypot(qx, qy);
+                distToEdge = MAX(0.0, R - len);
+                if (len > 0.001) {
+                    nx = copysign(qx / len, px);
+                    ny = copysign(qy / len, py);
+                }
+            } else {
+                CGFloat dxEdge = hx - fabs(px);
+                CGFloat dyEdge = hy - fabs(py);
+                if (dxEdge < dyEdge) {
+                    distToEdge = MAX(0.0, dxEdge);
+                    nx = (px >= 0.0) ? 1.0 : -1.0;
+                } else {
+                    distToEdge = MAX(0.0, dyEdge);
+                    ny = (py >= 0.0) ? 1.0 : -1.0;
+                }
+            }
+
+            CGFloat su = u;
+            CGFloat sv = v;
+            if (distToEdge < bevel) {
+                CGFloat t = 1.0 - (distToEdge / MAX(bevel, 1.0));
+                CGFloat curve = t * t;
+                CGFloat shift = curve * maxShiftPx;
+                su -= (nx * shift) / MAX(W, 1.0);
+                sv -= (ny * shift) / MAX(H, 1.0);
+            }
+
+            verts[vi].from = CGPointMake(MAX(0.003, MIN(0.997, su)), MAX(0.003, MIN(0.997, sv)));
+            verts[vi].to.x = u;
+            verts[vi].to.y = v;
+            verts[vi].to.z = 0.0;
+            vi++;
+        }
+    }
+
+    size_t fi = 0;
+    for (int y = 0; y < rows; y++) {
+        for (int x = 0; x < cols; x++) {
+            unsigned int tl = (unsigned int)(y * (cols + 1) + x);
+            unsigned int tr = tl + 1;
+            unsigned int bl = (unsigned int)((y + 1) * (cols + 1) + x);
+            unsigned int br = bl + 1;
+            faces[fi].indices[0] = tl;
+            faces[fi].indices[1] = tr;
+            faces[fi].indices[2] = br;
+            faces[fi].indices[3] = bl;
+            faces[fi].w[0] = 0.0f;
+            faces[fi].w[1] = 0.0f;
+            faces[fi].w[2] = 0.0f;
+            faces[fi].w[3] = 0.0f;
+            fi++;
+        }
+    }
+
+    id mesh = wcl_buildMeshWithInvocation(verts, vCount, faces, fCount);
+    free(verts);
+    free(faces);
+
+    if (mesh) {
+        @synchronized (lensCache) {
+            id raced = lensCache[cacheKey];
+            if (raced) return raced;
+            if (lensCache.count > 64) [lensCache removeAllObjects];
+            lensCache[cacheKey] = mesh;
+        }
+    }
+    return mesh;
+}
+
 #pragma mark - View B: WCLLiquidCapsuleView (CABackdropLayer + 弯月折射)
 
 static id wcl_createCAFilter(NSString *name) {
@@ -845,6 +983,9 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 @property (nonatomic, strong) CAGradientLayer *topGlossLayer;
 @property (nonatomic, strong) CAGradientLayer *bottomShadeLayer;
 @property (nonatomic, strong) CAShapeLayer *cornerGlossLayer;
+@property (nonatomic, strong) CAGradientLayer *directionalGlossLayer;
+@property (nonatomic, assign) BOOL lensClearCenterMode;
+@property (nonatomic, assign) CGFloat highlightShift;
 
 @property (nonatomic, assign) BOOL capsuleMode;
 @property (nonatomic, assign) CGFloat maxCornerRadius;
@@ -871,6 +1012,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 - (void)syncWithGlobalParams:(UIColor *)tintColor;
 - (void)refreshOpticalLayers;
 - (void)applyBackdropEffectsIfNeeded;
+- (void)setHighlightShift:(CGFloat)shift;
 @end
 
 @implementation WCLLiquidCapsuleView
@@ -959,9 +1101,49 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         _cornerGlossLayer.contentsScale = [UIScreen mainScreen].scale;
         [_clipLayer addSublayer:_cornerGlossLayer];
 
+        _directionalGlossLayer = [CAGradientLayer layer];
+        _directionalGlossLayer.type = kCAGradientLayerAxial;
+        _directionalGlossLayer.startPoint = CGPointMake(0.0, 0.5);
+        _directionalGlossLayer.endPoint = CGPointMake(1.0, 0.5);
+        _directionalGlossLayer.locations = @[@0.0, @0.35, @0.5, @0.65, @1.0];
+        _directionalGlossLayer.hidden = YES;
+        [_clipLayer addSublayer:_directionalGlossLayer];
+
         [self refreshOpticalLayers];
     }
     return self;
+}
+
+- (void)setLensClearCenterMode:(BOOL)lensClearCenterMode {
+    if (_lensClearCenterMode != lensClearCenterMode) {
+        _lensClearCenterMode = lensClearCenterMode;
+        self.filtersPrepared = NO;
+        self.appliedMeshState = NO;
+        self.directionalGlossLayer.hidden = !lensClearCenterMode;
+    }
+}
+
+- (void)setHighlightShift:(CGFloat)shift {
+    CGFloat clamped = MAX(-1.0, MIN(1.0, shift));
+    _highlightShift = clamped;
+    BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    CGFloat peakAlpha = (dark ? 0.28 : 0.48) * (0.45 + 0.55 * fabs(clamped));
+    CGFloat center = 0.5 + clamped * 0.32;
+    CGFloat lo = MAX(0.02, center - 0.24);
+    CGFloat hi = MIN(0.98, center + 0.24);
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.directionalGlossLayer.hidden = !self.lensClearCenterMode;
+    self.directionalGlossLayer.locations = @[@0.0, @(lo), @(center), @(hi), @1.0];
+    self.directionalGlossLayer.colors = @[
+        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:peakAlpha * 0.18].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:peakAlpha].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:peakAlpha * 0.18].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
+    ];
+    [CATransaction commit];
 }
 
 - (void)setGlassTintColor:(UIColor *)glassTintColor {
@@ -1044,7 +1226,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         if (!self.filtersPrepared || fabs(self.appliedBlur - desiredBlur) > 0.08 || self.transparentMode != self.appliedTransMode) {
             NSMutableArray *filters = [NSMutableArray array];
             id blurFilter = wcl_createCAFilter(@"gaussianBlur");
-            if (blurFilter) {
+            if (blurFilter && !self.lensClearCenterMode) {
                 @try {
                     CGFloat effectiveBlur = self.transparentMode ? desiredBlur : MAX(desiredBlur, 6.0);
                     [blurFilter setValue:@(effectiveBlur) forKey:@"inputRadius"];
@@ -1066,7 +1248,9 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
         if (wantMesh) {
             if (!self.appliedMeshState || sizeChanged || fabs(self.appliedMeshStrength - self.refractionNorm) > 0.04) {
-                id mesh = wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius);
+                id mesh = self.lensClearCenterMode
+                    ? wcl_cachedLensRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius)
+                    : wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius);
                 if (mesh) {
                     @try {
                         [self.backdropLayer setValue:mesh forKey:@"meshTransform"];
@@ -1095,7 +1279,9 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
             if ([clsName containsString:@"BackdropView"]) {
                 if (wantMesh) {
                     if (!self.appliedMeshState || sizeChanged || fabs(self.appliedMeshStrength - self.refractionNorm) > 0.04) {
-                        id mesh = wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius);
+                        id mesh = self.lensClearCenterMode
+                    ? wcl_cachedLensRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius)
+                    : wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius);
                         if (mesh) {
                             @try {
                                 [sub.layer setValue:mesh forKey:@"meshTransform"];
@@ -1201,6 +1387,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
         // 仅在完整气泡或长消息上段绘制顶部左右月牙高光
         self.cornerGlossLayer.frame = self.clipLayer.bounds;
+        self.directionalGlossLayer.frame = self.clipLayer.bounds;
         self.cornerGlossLayer.hidden = !showTopGloss;
         CGFloat w = CGRectGetWidth(self.clipLayer.bounds);
         CGFloat arcR = MAX(4.0, radius - 2.5);
@@ -1737,7 +1924,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
     UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 4, header.bounds.size.width - 32, 42)];
     titleLbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    titleLbl.text = @"液态玻璃 3.1";
+    titleLbl.text = @"液态玻璃 3.2";
     titleLbl.textAlignment = NSTextAlignmentCenter;
     titleLbl.font = [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold];
     [header addSubview:titleLbl];
@@ -1830,30 +2017,11 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 @end
 
-#pragma mark - 1. 微信主页底栏 (参考 WeChatStyle-1.6.4 真实按钮中心对齐 + 高通透液态玻璃)
+#pragma mark - 1. 微信主页底栏 (双层取样 + 窄边清透镜片 + 横拖宽扁形变 + 过冲弹回)
 
-@interface WCLActionHelper : NSObject
-+ (instancetype)shared;
-- (void)handleTabLongPress:(UILongPressGestureRecognizer *)g;
-@end
-
-@implementation WCLActionHelper
-+ (instancetype)shared {
-    static WCLActionHelper *inst = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ inst = [WCLActionHelper new]; });
-    return inst;
-}
-- (void)handleTabLongPress:(UILongPressGestureRecognizer *)g {
-    if (g.state != UIGestureRecognizerStateBegan) return;
-    UIViewController *topVC = wcl_topViewController();
-    if (!topVC || ([topVC isKindOfClass:[UINavigationController class]] && [((UINavigationController *)topVC).topViewController isKindOfClass:[WCLGlassSettingsViewController class]])) {
-        return;
-    }
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[WCLGlassSettingsViewController new]];
-    [topVC presentViewController:nav animated:YES completion:nil];
-}
-@end
+static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutableArray<UIView *> *outSysButtonsToHide);
+static BOOL wcd_isWeChatMainTabBar(UITabBar *tabBar);
+static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
 
 @interface WCDFloatingTabBarView : UIView
 @property (nonatomic, strong) WCLLiquidCapsuleView *outerGlass;
@@ -1863,8 +2031,100 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 @property (nonatomic, assign) NSInteger itemCount;
 @property (nonatomic, assign) CGRect lastBounds;
 @property (nonatomic, assign) CGRect lastTargetBtnRect;
+
+// 拖拽物理状态
+@property (nonatomic, assign) BOOL isDragging;
+@property (nonatomic, assign) CGFloat dragTargetX;
+@property (nonatomic, assign) CGFloat dragCurrentX;
+@property (nonatomic, assign) CGFloat dragVelocityX;
+@property (nonatomic, assign) CGFloat dragHighlightShift;
+@property (nonatomic, strong) CADisplayLink *dragDisplayLink;
+@property (nonatomic, weak) UITabBar *hostTabBar;
+
 - (void)updateAppearance;
 - (void)moveIndicatorToButtonRect:(CGRect)btnRectInSelf index:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated;
+- (void)beginDragAtX:(CGFloat)x inTabBar:(UITabBar *)tabBar;
+- (void)updateDragToX:(CGFloat)x velocityX:(CGFloat)vx;
+- (NSInteger)endDragAndSnapInTabBar:(UITabBar *)tabBar;
+@end
+
+@interface WCLActionHelper : NSObject <UIGestureRecognizerDelegate>
++ (instancetype)shared;
+- (void)handleTabLongPress:(UILongPressGestureRecognizer *)g;
+- (void)handleTabPan:(UIPanGestureRecognizer *)g;
+@end
+
+static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
+    UIResponder *r = tabBar.nextResponder;
+    while (r) {
+        if ([r isKindOfClass:[UITabBarController class]]) {
+            return (UITabBarController *)r;
+        }
+        r = r.nextResponder;
+    }
+    return nil;
+}
+
+@implementation WCLActionHelper
++ (instancetype)shared {
+    static WCLActionHelper *inst = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ inst = [WCLActionHelper new]; });
+    return inst;
+}
+
+- (void)handleTabLongPress:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    UIViewController *topVC = wcl_topViewController();
+    if (!topVC || ([topVC isKindOfClass:[UINavigationController class]] && [((UINavigationController *)topVC).topViewController isKindOfClass:[WCLGlassSettingsViewController class]])) {
+        return;
+    }
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[WCLGlassSettingsViewController new]];
+    [topVC presentViewController:nav animated:YES completion:nil];
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if ([gestureRecognizer isKindOfClass:[UIPanGestureRecognizer class]]) {
+        UIPanGestureRecognizer *pan = (UIPanGestureRecognizer *)gestureRecognizer;
+        CGPoint v = [pan velocityInView:pan.view];
+        return fabs(v.x) > fabs(v.y) * 0.85;
+    }
+    return YES;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
+}
+
+- (void)handleTabPan:(UIPanGestureRecognizer *)g {
+    if (![g.view isKindOfClass:[UITabBar class]]) return;
+    UITabBar *tabBar = (UITabBar *)g.view;
+    WCDFloatingTabBarView *floating = (WCDFloatingTabBarView *)[tabBar viewWithTag:kWCDFloatingBarTag];
+    if (!floating) return;
+
+    CGPoint pt = [g locationInView:floating];
+    CGPoint vel = [g velocityInView:floating];
+
+    if (g.state == UIGestureRecognizerStateBegan) {
+        [floating beginDragAtX:pt.x inTabBar:tabBar];
+    } else if (g.state == UIGestureRecognizerStateChanged) {
+        [floating updateDragToX:pt.x velocityX:vel.x];
+    } else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled || g.state == UIGestureRecognizerStateFailed) {
+        NSInteger targetIdx = [floating endDragAndSnapInTabBar:tabBar];
+        if (g.state == UIGestureRecognizerStateEnded && targetIdx >= 0 && targetIdx < (NSInteger)tabBar.items.count) {
+            UITabBarController *tbc = wcd_findTabBarController(tabBar);
+            if (tbc && tbc.selectedIndex != (NSUInteger)targetIdx) {
+                tbc.selectedIndex = (NSUInteger)targetIdx;
+            } else if (tabBar.delegate && [tabBar.delegate respondsToSelector:@selector(tabBar:didSelectItem:)]) {
+                UITabBarItem *item = tabBar.items[targetIdx];
+                if (tabBar.selectedItem != item) {
+                    tabBar.selectedItem = item;
+                    [tabBar.delegate tabBar:tabBar didSelectItem:item];
+                }
+            }
+        }
+    }
+}
 @end
 
 @implementation WCDFloatingTabBarView
@@ -1885,12 +2145,14 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         _outerGlass.capsuleMode = YES;
         _outerGlass.maxCornerRadius = 28.0;
         _outerGlass.enableShadow = YES;
+        _outerGlass.lensClearCenterMode = NO;
         [self addSubview:_outerGlass];
 
         _selectionLens = [[WCLLiquidCapsuleView alloc] initWithFrame:CGRectZero];
         _selectionLens.capsuleMode = YES;
         _selectionLens.maxCornerRadius = 24.0;
         _selectionLens.enableShadow = YES;
+        _selectionLens.lensClearCenterMode = YES;
         [self addSubview:_selectionLens];
 
         _outerBorderLayer = [CAShapeLayer layer];
@@ -1911,6 +2173,14 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     return self;
 }
 
+- (void)willMoveToSuperview:(UIView *)newSuperview {
+    [super willMoveToSuperview:newSuperview];
+    if (!newSuperview && self.dragDisplayLink) {
+        [self.dragDisplayLink invalidate];
+        self.dragDisplayLink = nil;
+    }
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (CGRectIsEmpty(self.bounds) || CGRectEqualToRect(self.bounds, self.lastBounds)) return;
@@ -1927,14 +2197,190 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.outerBorderLayer.path = borderPath.CGPath;
     self.outerBorderLayer.lineWidth = 1.0 / MAX([UIScreen mainScreen].scale, 2.0);
 
-    if (!CGRectIsEmpty(self.lastTargetBtnRect)) {
+    if (!self.isDragging && !CGRectIsEmpty(self.lastTargetBtnRect)) {
         [self moveIndicatorToButtonRect:self.lastTargetBtnRect index:MAX(0, self.selectedIndex) count:self.itemCount animated:NO];
     }
 }
 
-// 严格参考 WeChatStyle-1.6.4：以按钮真实中心点 midX 定位滑块，限制在胶囊内边距 4pt 范围内
+- (CGFloat)wcd_basePillWidth {
+    CGFloat pad = 4.0;
+    CGFloat slotW = (CGRectGetWidth(self.bounds) - pad * 2.0) / MAX(1, self.itemCount);
+    return MIN(68.0, slotW);
+}
+
+- (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
+    UITabBar *tabBar = self.hostTabBar;
+    if (!tabBar) return;
+    NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
+    if (buttons.count == 0) return;
+
+    CGFloat slotW = MAX(48.0, CGRectGetWidth(self.bounds) / (CGFloat)buttons.count);
+    for (UIView *btn in buttons) {
+        CGRect r = [btn.superview convertRect:btn.frame toView:self];
+        CGFloat dist = fabs(CGRectGetMidX(r) - lensMidX);
+        CGFloat raw = MAX(0.0, 1.0 - dist / (slotW * 0.72));
+        CGFloat p = raw * raw * (3.0 - 2.0 * raw);
+        CGFloat scale = 1.0 + 0.16 * p;
+        btn.transform = CGAffineTransformMakeScale(scale, scale);
+        btn.alpha = 0.76 + 0.24 * p;
+    }
+}
+
+- (void)wcd_resetButtonsTransformAnimated:(BOOL)animated {
+    UITabBar *tabBar = self.hostTabBar;
+    if (!tabBar) return;
+    NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
+    void (^resetBlock)(void) = ^{
+        for (UIView *btn in buttons) {
+            btn.transform = CGAffineTransformIdentity;
+            btn.alpha = 1.0;
+        }
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.75 initialSpringVelocity:0.4 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:resetBlock completion:nil];
+    } else {
+        resetBlock();
+    }
+}
+
+- (void)beginDragAtX:(CGFloat)x inTabBar:(UITabBar *)tabBar {
+    self.hostTabBar = tabBar;
+    self.isDragging = YES;
+    [self.selectionLens.layer removeAllAnimations];
+    self.selectionLens.transform = CGAffineTransformIdentity;
+
+    CGFloat pad = 4.0;
+    CGFloat baseW = [self wcd_basePillWidth];
+    CGFloat minX = pad + baseW * 0.5;
+    CGFloat maxX = CGRectGetWidth(self.bounds) - pad - baseW * 0.5;
+    CGFloat clamped = MAX(minX, MIN(maxX, x));
+
+    self.dragTargetX = clamped;
+    self.dragCurrentX = CGRectGetMidX(self.selectionLens.frame);
+    if (self.dragCurrentX < minX || self.dragCurrentX > maxX) self.dragCurrentX = clamped;
+    self.dragVelocityX = 0.0;
+    self.dragHighlightShift = 0.0;
+
+    if (!self.dragDisplayLink) {
+        self.dragDisplayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(wcd_dragTick:)];
+        [self.dragDisplayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    }
+}
+
+- (void)updateDragToX:(CGFloat)x velocityX:(CGFloat)vx {
+    if (!self.isDragging) return;
+    CGFloat pad = 4.0;
+    CGFloat baseW = [self wcd_basePillWidth];
+    CGFloat minX = pad + baseW * 0.5;
+    CGFloat maxX = CGRectGetWidth(self.bounds) - pad - baseW * 0.5;
+    self.dragTargetX = MAX(minX, MIN(maxX, x));
+    // 平滑融合横向速度，停手时自然衰减
+    self.dragVelocityX = self.dragVelocityX * 0.55 + vx * 0.45;
+}
+
+- (void)wcd_dragTick:(CADisplayLink *)link {
+    if (!self.isDragging) return;
+
+    // 停手时速度向 0 收敛，镜片留在指下并自然收窄
+    self.dragCurrentX += (self.dragTargetX - self.dragCurrentX) * 0.34;
+    self.dragVelocityX *= 0.80;
+
+    CGFloat speedNorm = MIN(1.0, fabs(self.dragVelocityX) / 850.0);
+    CGFloat dir = (fabs(self.dragVelocityX) > 15.0) ? ((self.dragVelocityX > 0) ? 1.0 : -1.0) : 0.0;
+    CGFloat targetShift = dir * speedNorm;
+    self.dragHighlightShift += (targetShift - self.dragHighlightShift) * 0.25;
+
+    CGFloat pad = 4.0;
+    CGFloat baseH = MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
+    CGFloat baseW = [self wcd_basePillWidth];
+
+    // 越快越宽扁，停手收窄复原
+    CGFloat curW = baseW * (1.0 + 0.36 * speedNorm);
+    CGFloat curH = baseH * (1.0 - 0.14 * speedNorm);
+    CGFloat curX = self.dragCurrentX - curW * 0.5;
+    CGFloat curY = (CGRectGetHeight(self.bounds) - curH) * 0.5;
+
+    CGFloat innerMinX = pad;
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
+    if (curX < innerMinX) curX = innerMinX;
+    if (curX + curW > innerMaxX) curX = innerMaxX - curW;
+
+    self.selectionLens.maxCornerRadius = curH * 0.5;
+    self.selectionLens.frame = CGRectMake(curX, curY, curW, curH);
+    [self.selectionLens setHighlightShift:self.dragHighlightShift];
+    [self.selectionLens setNeedsLayout];
+
+    [self wcd_applyHoverScaleToButtonsAtLensX:CGRectGetMidX(self.selectionLens.frame)];
+}
+
+- (NSInteger)endDragAndSnapInTabBar:(UITabBar *)tabBar {
+    self.isDragging = NO;
+    if (self.dragDisplayLink) {
+        [self.dragDisplayLink invalidate];
+        self.dragDisplayLink = nil;
+    }
+
+    NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
+    NSInteger count = buttons.count > 0 ? (NSInteger)buttons.count : MAX(1, self.itemCount);
+    CGFloat lensMidX = CGRectGetMidX(self.selectionLens.frame);
+
+    NSInteger nearestIdx = MAX(0, self.selectedIndex);
+    CGRect nearestRect = CGRectZero;
+    CGFloat bestDist = CGFLOAT_MAX;
+
+    if (buttons.count > 0) {
+        for (NSInteger i = 0; i < (NSInteger)buttons.count; i++) {
+            CGRect r = [buttons[i].superview convertRect:buttons[i].frame toView:self];
+            CGFloat d = fabs(CGRectGetMidX(r) - lensMidX);
+            if (d < bestDist) {
+                bestDist = d;
+                nearestIdx = i;
+                nearestRect = r;
+            }
+        }
+    } else {
+        CGFloat slotW = CGRectGetWidth(self.bounds) / (CGFloat)count;
+        nearestIdx = MAX(0, MIN(count - 1, (NSInteger)floor(lensMidX / MAX(1.0, slotW))));
+    }
+
+    [self wcd_resetButtonsTransformAnimated:YES];
+
+    // 松手吸向最近一项，低阻尼弹簧实现“稍微越过再弹回”
+    CGFloat pad = 4.0;
+    CGFloat innerMinX = pad;
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
+    CGFloat pillH = MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
+    CGFloat pillW = [self wcd_basePillWidth];
+    CGFloat pillX = !CGRectIsEmpty(nearestRect)
+        ? (CGRectGetMidX(nearestRect) - pillW * 0.5)
+        : (innerMinX + nearestIdx * ((innerMaxX - innerMinX) / count) + (((innerMaxX - innerMinX) / count) - pillW) * 0.5);
+    if (pillX < innerMinX) pillX = innerMinX;
+    if (pillX + pillW > innerMaxX) pillX = innerMaxX - pillW;
+
+    CGRect targetFrame = CGRectMake(pillX, pad, pillW, pillH);
+    self.selectedIndex = nearestIdx;
+    self.itemCount = count;
+    self.lastTargetBtnRect = nearestRect;
+
+    [UIView animateWithDuration:0.46
+                          delay:0
+         usingSpringWithDamping:0.56
+          initialSpringVelocity:0.95
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self.selectionLens.transform = CGAffineTransformIdentity;
+        self.selectionLens.maxCornerRadius = pillH * 0.5;
+        self.selectionLens.frame = targetFrame;
+        [self.selectionLens setHighlightShift:0.0];
+        [self.selectionLens setNeedsLayout];
+    } completion:nil];
+
+    return nearestIdx;
+}
+
+// 点击切换：拉长宽扁滑过去，稍微越过再弹回
 - (void)moveIndicatorToButtonRect:(CGRect)btnRectInSelf index:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated {
-    if (count <= 0 || CGRectIsEmpty(self.bounds)) return;
+    if (self.isDragging || count <= 0 || CGRectIsEmpty(self.bounds)) return;
     if (index < 0 || index >= count) index = 0;
 
     BOOL indexChanged = (self.selectedIndex != -1 && self.selectedIndex != index);
@@ -1947,14 +2393,12 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
     CGFloat pillH = MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
     CGFloat slotW = (innerMaxX - innerMinX) / (CGFloat)count;
+    CGFloat pillW = MIN(68.0, slotW);
 
-    CGFloat pillW, pillX;
+    CGFloat pillX;
     if (!CGRectIsEmpty(btnRectInSelf)) {
-        // 收窄滑块宽度至 64pt（不超过 slotW），避免左右两端对齐 midX 时撞到胶囊边界
-        pillW = MIN(64.0, slotW);
         pillX = CGRectGetMidX(btnRectInSelf) - pillW * 0.5;
     } else {
-        pillW = MIN(64.0, slotW);
         pillX = innerMinX + index * slotW + (slotW - pillW) * 0.5;
     }
 
@@ -1970,26 +2414,31 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.selectionLens.maxCornerRadius = pillH * 0.5;
 
     if (animated && indexChanged) {
-        [UIView animateWithDuration:0.12
+        CGFloat dir = (CGRectGetMidX(targetFrame) >= CGRectGetMidX(self.selectionLens.frame)) ? 1.0 : -1.0;
+        [self.selectionLens setHighlightShift:dir * 0.85];
+
+        [UIView animateWithDuration:0.11
                               delay:0
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                          animations:^{
-            self.selectionLens.transform = CGAffineTransformMakeScale(1.08, 0.94);
+            self.selectionLens.transform = CGAffineTransformMakeScale(1.24, 0.86);
         } completion:nil];
 
-        [UIView animateWithDuration:0.32
-                              delay:0.02
-             usingSpringWithDamping:0.80
-              initialSpringVelocity:0.5
+        [UIView animateWithDuration:0.46
+                              delay:0.03
+             usingSpringWithDamping:0.58
+              initialSpringVelocity:0.90
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                          animations:^{
             self.selectionLens.transform = CGAffineTransformIdentity;
             self.selectionLens.frame = targetFrame;
+            [self.selectionLens setHighlightShift:0.0];
             [self.selectionLens setNeedsLayout];
         } completion:nil];
     } else {
         self.selectionLens.transform = CGAffineTransformIdentity;
         self.selectionLens.frame = targetFrame;
+        [self.selectionLens setHighlightShift:0.0];
         [self.selectionLens setNeedsLayout];
     }
 }
@@ -2008,21 +2457,27 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 - (void)updateAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
+    // 外层：半透明底栏（独立背景取样 + 轻模糊）
     UIColor *outerTint = isDark
         ? [UIColor colorWithWhite:0.12 alpha:0.26]
         : [UIColor colorWithWhite:1.0 alpha:0.18];
     [self.outerGlass syncWithGlobalParams:outerTint];
-    self.outerGlass.refractionNorm = 0.75;
-    self.outerGlass.blurRadius = 3.5;
+    self.outerGlass.refractionNorm = 0.65;
+    self.outerGlass.blurRadius = 4.0;
     self.outerGlass.meshEnabled = YES;
+    [self.outerGlass applyBackdropEffectsIfNeeded];
 
+    // 内层镜片：独立背景取样 + 中央清透（0 模糊）+ 窄边折弯纹理
     UIColor *lensTint = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.14]
-        : [UIColor colorWithWhite:1.0 alpha:0.42];
+        ? [UIColor colorWithWhite:1.0 alpha:0.08]
+        : [UIColor colorWithWhite:1.0 alpha:0.16];
+    self.selectionLens.lensClearCenterMode = YES;
     [self.selectionLens syncWithGlobalParams:lensTint];
-    self.selectionLens.refractionNorm = 0.90;
-    self.selectionLens.blurRadius = 1.5;
+    self.selectionLens.refractionNorm = 0.92;
+    self.selectionLens.blurRadius = 0.0;
     self.selectionLens.meshEnabled = YES;
+    [self.selectionLens setHighlightShift:self.dragHighlightShift];
+    [self.selectionLens applyBackdropEffectsIfNeeded];
 
     self.outerBorderLayer.strokeColor = isDark
         ? [UIColor colorWithWhite:1.0 alpha:0.22].CGColor
@@ -2045,7 +2500,6 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
     return (idx == NSNotFound) ? 0 : (NSInteger)idx;
 }
 
-// 收集当前实际显示的 Tab 按钮（优先 MMTabBarItemView，其次 UITabBarButton），按 X 坐标排序
 static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutableArray<UIView *> *outSysButtonsToHide) {
     NSMutableArray<UIView *> *sysButtons = [NSMutableArray array];
     NSMutableArray<UIView *> *customButtons = [NSMutableArray array];
@@ -2077,7 +2531,6 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
 
     if (!wcd_isWeChatMainTabBar(self) || CGRectIsEmpty(self.bounds)) return;
 
-    // 1. 保持底栏透明外观（保留已验证生效的透明逻辑）
     if (!objc_getAssociatedObject(self, &kWCDTabAppearanceKey)) {
         objc_setAssociatedObject(self, &kWCDTabAppearanceKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -2103,6 +2556,12 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:[WCLActionHelper shared] action:@selector(handleTabLongPress:)];
         lp.minimumPressDuration = 1.2;
         [self addGestureRecognizer:lp];
+
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:[WCLActionHelper shared] action:@selector(handleTabPan:)];
+        pan.delegate = [WCLActionHelper shared];
+        pan.maximumNumberOfTouches = 1;
+        pan.cancelsTouchesInView = YES;
+        [self addGestureRecognizer:pan];
     }
 
     if (self.clipsToBounds) self.clipsToBounds = NO;
@@ -2110,7 +2569,6 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
         wcl_setBgClearedByUs(self.superview, YES);
     }
 
-    // 2. 递归隐藏系统原生背景与微信背景图层
     CGFloat barW = CGRectGetWidth(self.bounds);
     NSMutableArray<UIView *> *pendingViews = [NSMutableArray arrayWithArray:self.subviews];
     while (pendingViews.count > 0) {
@@ -2137,7 +2595,6 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
         }
     }
 
-    // 3. 收集实际显示的按钮，并隐藏多余系统按钮内部文字（绝不强行篡改按钮横向位置）
     NSMutableArray<UIView *> *sysToHide = [NSMutableArray array];
     NSArray<UIView *> *activeButtons = wcd_collectActiveTabButtons(self, sysToHide);
     for (UIView *sysBtn in sysToHide) {
@@ -2146,14 +2603,12 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
         }
     }
 
-    // 计算所有按钮的真实整体区域（参考 WeChatStyle-1.6.4 的 itemUnion 居中逻辑）
     CGRect itemUnion = CGRectNull;
     for (UIView *btn in activeButtons) {
         CGRect r = [btn.superview convertRect:btn.frame toView:self];
         itemUnion = CGRectIsNull(itemUnion) ? r : CGRectUnion(itemUnion, r);
     }
 
-    // 4. 悬浮液态玻璃胶囊垂直居中包裹真实按钮区域
     WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
     if (!floatingView) {
         floatingView = [[WCDFloatingTabBarView alloc] initWithFrame:CGRectZero];
@@ -2184,15 +2639,16 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
         [self sendSubviewToBack:floatingView];
     }
 
-    // 5. 直接用选中按钮的真实坐标驱动滑块，确保横向与图标完全同轴居中
-    NSInteger count = activeButtons.count > 0 ? (NSInteger)activeButtons.count : (NSInteger)self.items.count;
-    NSInteger idx = wcd_selectedIndexForTabBar(self);
-    CGRect btnRectInGlass = CGRectZero;
-    if (idx >= 0 && idx < (NSInteger)activeButtons.count) {
-        UIView *selectedBtn = activeButtons[idx];
-        btnRectInGlass = [selectedBtn.superview convertRect:selectedBtn.frame toView:floatingView];
+    if (!floatingView.isDragging) {
+        NSInteger count = activeButtons.count > 0 ? (NSInteger)activeButtons.count : (NSInteger)self.items.count;
+        NSInteger idx = wcd_selectedIndexForTabBar(self);
+        CGRect btnRectInGlass = CGRectZero;
+        if (idx >= 0 && idx < (NSInteger)activeButtons.count) {
+            UIView *selectedBtn = activeButtons[idx];
+            btnRectInGlass = [selectedBtn.superview convertRect:selectedBtn.frame toView:floatingView];
+        }
+        [floatingView moveIndicatorToButtonRect:btnRectInGlass index:idx count:(count > 0 ? count : 4) animated:NO];
     }
-    [floatingView moveIndicatorToButtonRect:btnRectInGlass index:idx count:(count > 0 ? count : 4) animated:NO];
 }
 
 - (void)wcd_setSelectedItem:(UITabBarItem *)selectedItem {
@@ -2201,7 +2657,7 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     if (!wcd_isWeChatMainTabBar(self)) return;
 
     WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
-    if (floatingView) {
+    if (floatingView && !floatingView.isDragging) {
         NSArray<UIView *> *activeButtons = wcd_collectActiveTabButtons(self, nil);
         NSInteger count = activeButtons.count > 0 ? (NSInteger)activeButtons.count : (NSInteger)self.items.count;
         NSInteger idx = wcd_selectedIndexForTabBar(self);
@@ -4391,7 +4847,7 @@ static void wcl_reloadTableData(id self, SEL _cmd) {
             [cellCls respondsToSelector:cellSel] &&
             [tableMgr respondsToSelector:insertSecSel]) {
             id section = ((id (*)(id, SEL))objc_msgSend)(secCls, secSel);
-            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.1");
+            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.2");
             if (section && cell && [section respondsToSelector:addCellSel]) {
                 objc_setAssociatedObject(section, &kWCLSectionTagKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 ((void (*)(id, SEL, id))objc_msgSend)(section, addCellSel, cell);
