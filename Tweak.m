@@ -843,10 +843,10 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
     CGFloat hy = H * 0.5;
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
-    // 圆边折射带（约 30% 边缘）+ 中央约 11% 光学放大，停在半个字上自然形成光学分界
-    CGFloat bevel = MIN(MIN(hx, hy) * 0.32, MAX(12.0, R * 0.55));
-    CGFloat maxShiftPx = 26.0 * qStrength;
-    CGFloat centerMag = 0.11 * qStrength;
+    // 晶莹窄边折射带（边缘约 20% 折弯背景纹理，中央清透无马赛克）
+    CGFloat bevel = MIN(MIN(hx, hy) * 0.22, MAX(9.0, R * 0.42));
+    CGFloat maxShiftPx = 14.0 * qStrength;
+    CGFloat centerMag = 0.03 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
@@ -1050,9 +1050,11 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         _appliedSegmentMode = (WCLBubbleSegment)-1;
         _filtersPrepared = NO;
 
+        CGFloat screenScale = MAX([UIScreen mainScreen].scale, 2.0);
         _clipLayer = [CALayer layer];
         _clipLayer.masksToBounds = YES;
         _clipLayer.cornerCurve = kCACornerCurveCircular;
+        _clipLayer.contentsScale = screenScale;
         [self.layer addSublayer:_clipLayer];
 
         Class backdropCls = NSClassFromString(@"CABackdropLayer");
@@ -1063,7 +1065,8 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                     bd.masksToBounds = YES;
                     bd.cornerCurve = kCACornerCurveCircular;
                     bd.allowsEdgeAntialiasing = YES;
-                    bd.rasterizationScale = 1.0;
+                    bd.contentsScale = screenScale;
+                    bd.rasterizationScale = screenScale;
                     @try { [bd setValue:@(1.0) forKey:@"scale"]; } @catch (NSException *e) {}
                     _backdropLayer = bd;
                     [_clipLayer addSublayer:_backdropLayer];
@@ -1125,6 +1128,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.filtersPrepared = NO;
         self.appliedMeshState = NO;
         self.directionalGlossLayer.hidden = !lensClearCenterMode;
+        [self refreshOpticalLayers];
     }
 }
 
@@ -1202,10 +1206,17 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.cornerGlossLayer.shadowOpacity = (float)MIN(1.0, (dark ? 0.55 : 0.95) * r);
     self.cornerGlossLayer.shadowRadius = 3.0;
 
-    self.clipLayer.borderColor = dark
-        ? [UIColor colorWithWhite:1.0 alpha:0.24].CGColor
-        : [UIColor colorWithWhite:0.72 alpha:0.55].CGColor;
-    self.clipLayer.borderWidth = 1.5 / scale;
+    if (self.lensClearCenterMode) {
+        self.clipLayer.borderColor = dark
+            ? [UIColor colorWithWhite:1.0 alpha:0.44].CGColor
+            : [UIColor colorWithWhite:1.0 alpha:0.85].CGColor;
+        self.clipLayer.borderWidth = 2.0 / scale;
+    } else {
+        self.clipLayer.borderColor = dark
+            ? [UIColor colorWithWhite:1.0 alpha:0.24].CGColor
+            : [UIColor colorWithWhite:0.72 alpha:0.55].CGColor;
+        self.clipLayer.borderWidth = 1.5 / scale;
+    }
 
     if (self.enableShadow && self.segmentMode == WCLBubbleSegmentSingle) {
         self.layer.shadowOpacity = dark ? 0.28f : 0.10f;
@@ -1247,7 +1258,8 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
             @try {
                 [self.backdropLayer setValue:filters forKey:@"filters"];
                 [self.backdropLayer setValue:@(self.transparentMode ? 1.0 : 0.4) forKey:@"scale"];
-                self.backdropLayer.rasterizationScale = 1.0;
+                self.backdropLayer.contentsScale = MAX([UIScreen mainScreen].scale, 2.0);
+                self.backdropLayer.rasterizationScale = MAX([UIScreen mainScreen].scale, 2.0);
                 self.filtersPrepared = YES;
             } @catch (NSException *e) {}
         }
@@ -2176,7 +2188,6 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         _selectionLens.maxCornerRadius = 24.0;
         _selectionLens.enableShadow = YES;
         _selectionLens.lensClearCenterMode = YES;
-        _selectionLens.layer.zPosition = 1200;
         [self addSubview:_selectionLens];
 
         _outerBorderLayer = [CAShapeLayer layer];
@@ -2293,14 +2304,28 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 }
 
 - (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
-    // 镜片罩在图标上方，通过中央凸透镜网格直接对覆盖像素原位放大，停在半个字上自然保留分界；
-    // 同时根据拖动偏离度叠加微金色取景色调，反拖时沿原路平滑退回。
+    // 纯净晶莹通透色调（无黄色），拖动时略微提升镜片通透光泽，图标原位原生矢量清晰放大
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    CGFloat travel = MIN(1.0, fabs(lensMidX - self.targetCenterX) / MAX(40.0, CGRectGetWidth(self.bounds) * 0.45));
-    UIColor *goldTint = isDark
-        ? [UIColor colorWithRed:1.0 green:0.84 blue:0.42 alpha:(0.08 + 0.12 * travel)]
-        : [UIColor colorWithRed:1.0 green:0.86 blue:0.48 alpha:(0.10 + 0.14 * travel)];
-    self.selectionLens.glassTintColor = goldTint;
+    CGFloat speedGlow = MIN(1.0, fabs(self.lensVelX) / 500.0);
+    UIColor *crystalTint = isDark
+        ? [UIColor colorWithWhite:1.0 alpha:(0.10 + 0.08 * speedGlow)]
+        : [UIColor colorWithWhite:1.0 alpha:(0.22 + 0.12 * speedGlow)];
+    self.selectionLens.glassTintColor = crystalTint;
+
+    UITabBar *tabBar = self.hostTabBar;
+    if (!tabBar) return;
+    NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
+    if (buttons.count == 0) return;
+
+    CGFloat slotW = MAX(48.0, CGRectGetWidth(self.bounds) / (CGFloat)buttons.count);
+    for (UIView *btn in buttons) {
+        CGRect r = [btn.superview convertRect:btn.frame toView:self];
+        CGFloat dist = fabs(CGRectGetMidX(r) - lensMidX);
+        CGFloat raw = MAX(0.0, 1.0 - dist / (slotW * 0.72));
+        CGFloat p = raw * raw * (3.0 - 2.0 * raw);
+        CGFloat scale = 1.0 + 0.12 * p;
+        btn.transform = CGAffineTransformMakeScale(scale, scale);
+    }
 }
 
 - (void)wcd_resetButtonsTransformAnimated:(BOOL)animated {
@@ -2524,14 +2549,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.lastTickTime = CACurrentMediaTime();
     [self wcd_startPhysicsLink];
 
-    // 松手吸附后取景色调平滑渐变回主题玻璃色
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.16 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    // 松手吸附后镜片恢复晶莹剔透静息光泽
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.14 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (!self.isDragging) {
             BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
             UIColor *restTint = isDark
-                ? [UIColor colorWithWhite:1.0 alpha:0.08]
-                : [UIColor colorWithWhite:1.0 alpha:0.15];
-            [UIView animateWithDuration:0.32 animations:^{
+                ? [UIColor colorWithWhite:1.0 alpha:0.10]
+                : [UIColor colorWithWhite:1.0 alpha:0.22];
+            [UIView animateWithDuration:0.28 animations:^{
                 self.selectionLens.glassTintColor = restTint;
             }];
         }
@@ -2609,23 +2634,23 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 - (void)updateAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    // 外层：半透明底栏（独立背景取样 + 轻模糊）
+    // 外层：晶莹半透明底栏（独立背景取样 + 轻模糊）
     UIColor *outerTint = isDark
-        ? [UIColor colorWithWhite:0.12 alpha:0.26]
-        : [UIColor colorWithWhite:1.0 alpha:0.18];
+        ? [UIColor colorWithWhite:0.10 alpha:0.24]
+        : [UIColor colorWithWhite:1.0 alpha:0.16];
     [self.outerGlass syncWithGlobalParams:outerTint];
-    self.outerGlass.refractionNorm = 0.65;
-    self.outerGlass.blurRadius = 4.0;
+    self.outerGlass.refractionNorm = 0.55;
+    self.outerGlass.blurRadius = 3.2;
     self.outerGlass.meshEnabled = YES;
     [self.outerGlass applyBackdropEffectsIfNeeded];
 
-    // 内层镜片：独立背景取样 + 中央清透（0 模糊）+ 窄边折弯纹理
+    // 内层镜片：晶莹剔透（0 模糊 + 无黄偏色 + 纯白高光边 + 窄边折射）
     UIColor *lensTint = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.08]
-        : [UIColor colorWithWhite:1.0 alpha:0.16];
+        ? [UIColor colorWithWhite:1.0 alpha:0.10]
+        : [UIColor colorWithWhite:1.0 alpha:0.22];
     self.selectionLens.lensClearCenterMode = YES;
     [self.selectionLens syncWithGlobalParams:lensTint];
-    self.selectionLens.refractionNorm = 0.92;
+    self.selectionLens.refractionNorm = 0.78;
     self.selectionLens.blurRadius = 0.0;
     self.selectionLens.meshEnabled = YES;
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
@@ -2790,12 +2815,9 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     if (self.subviews.firstObject != floatingView) {
         [self sendSubviewToBack:floatingView];
     }
-    // 将镜片挂载到 UITabBar 最顶层（罩在图标与文字上方），实现真正的光学局部放大与半字分界
-    if (floatingView.selectionLens.superview != self) {
-        [self addSubview:floatingView.selectionLens];
-    }
-    if (self.subviews.lastObject != floatingView.selectionLens) {
-        [self bringSubviewToFront:floatingView.selectionLens];
+    // 镜片保持在 floatingView 内部（位于底栏玻璃之上、图标文字之下），彻底避免底层文字与图标被折射成马赛克
+    if (floatingView.selectionLens.superview != floatingView) {
+        [floatingView addSubview:floatingView.selectionLens];
     }
 
     if (!floatingView.isDragging && !floatingView.isAnimatingTransition) {
