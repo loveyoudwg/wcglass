@@ -65,6 +65,7 @@ static NSString *const kWCLSettingsChangedNote    = @"WCLiquidGlass2SettingsDidC
 
 // View Tags
 static const NSInteger kWCDFloatingBarTag    = 0x57434409;
+static const NSInteger kWCDSelectionLensTag  = 0x5743440A;
 static const NSInteger kWCLBubbleGlassTag    = 952718;
 static const NSInteger kWCLInputGlassTag     = 952719;
 static const NSInteger kWCLChatBtnTag        = 952721;
@@ -791,7 +792,7 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     return mesh;
 }
 
-// 专用于底栏悬浮镜片：中央 100% 清透无畸变，仅窄边缘折弯背景纹理
+// 专用于底栏悬浮镜片：中央凸透镜放大 + 圆边强折射（参考 bilalgursen/liquid-glass 光学曲线）
 static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat cornerRadius) {
     if (strength <= 0.01 || size.width < 12.0 || size.height < 12.0) return nil;
     NSInteger sBucket = (NSInteger)lround(MAX(0.0, MIN(1.0, strength)) * 20.0);
@@ -801,7 +802,7 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
     NSInteger aBucket = (NSInteger)lround(aspect * 4.0);
     CGFloat rRatio = MAX(0.10, MIN(0.50, cornerRadius / MAX(MIN(size.width, size.height), 1.0)));
     NSInteger rBucket = (NSInteger)lround(rRatio * 10.0);
-    NSNumber *cacheKey = @((1 << 24) | (sBucket << 16) | (aBucket << 8) | rBucket);
+    NSNumber *cacheKey = @((2 << 24) | (sBucket << 16) | (aBucket << 8) | rBucket);
 
     static NSMutableDictionary<NSNumber *, id> *lensCache = nil;
     static dispatch_once_t onceToken;
@@ -842,9 +843,10 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
     CGFloat hy = H * 0.5;
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
-    // 窄边折射带：仅在边缘约 26% 区域内折弯纹理，中央保持 0 畸变
-    CGFloat bevel = MIN(MIN(hx, hy) * 0.28, MAX(10.0, R * 0.48));
-    CGFloat maxShiftPx = 22.0 * qStrength;
+    // 圆边折射带（约 30% 边缘）+ 中央约 11% 光学放大，停在半个字上自然形成光学分界
+    CGFloat bevel = MIN(MIN(hx, hy) * 0.32, MAX(12.0, R * 0.55));
+    CGFloat maxShiftPx = 26.0 * qStrength;
+    CGFloat centerMag = 0.11 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
@@ -877,11 +879,14 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
                 }
             }
 
-            CGFloat su = u;
-            CGFloat sv = v;
+            // 中央轻微放大（UV 向中心收缩取样）
+            CGFloat su = 0.5 + (u - 0.5) * (1.0 - centerMag);
+            CGFloat sv = 0.5 + (v - 0.5) * (1.0 - centerMag);
+
+            // 圆边折射折弯
             if (distToEdge < bevel) {
                 CGFloat t = 1.0 - (distToEdge / MAX(bevel, 1.0));
-                CGFloat curve = t * t;
+                CGFloat curve = pow(t, 1.75);
                 CGFloat shift = curve * maxShiftPx;
                 su -= (nx * shift) / MAX(W, 1.0);
                 sv -= (ny * shift) / MAX(H, 1.0);
@@ -1127,10 +1132,11 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     CGFloat clamped = MAX(-1.0, MIN(1.0, shift));
     _highlightShift = clamped;
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    CGFloat peakAlpha = (dark ? 0.38 : 0.62) * (0.40 + 0.60 * fabs(clamped));
-    CGFloat center = 0.5 + clamped * 0.32;
-    CGFloat lo = MAX(0.02, center - 0.24);
-    CGFloat hi = MIN(0.98, center + 0.24);
+    CGFloat peakAlpha = (dark ? 0.45 : 0.72) * (0.35 + 0.65 * fabs(clamped));
+    CGFloat center = 0.5 + clamped * 0.36;
+    // 细高光带随方向移动
+    CGFloat lo = MAX(0.02, center - 0.13);
+    CGFloat hi = MIN(0.98, center + 0.13);
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -1138,9 +1144,9 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.directionalGlossLayer.locations = @[@0.0, @(lo), @(center), @(hi), @1.0];
     self.directionalGlossLayer.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:peakAlpha * 0.18].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:peakAlpha * 0.15].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:peakAlpha].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:peakAlpha * 0.18].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:peakAlpha * 0.15].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
     ];
     [CATransaction commit];
@@ -2165,10 +2171,12 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         [self addSubview:_outerGlass];
 
         _selectionLens = [[WCLLiquidCapsuleView alloc] initWithFrame:CGRectZero];
+        _selectionLens.tag = kWCDSelectionLensTag;
         _selectionLens.capsuleMode = YES;
         _selectionLens.maxCornerRadius = 24.0;
         _selectionLens.enableShadow = YES;
         _selectionLens.lensClearCenterMode = YES;
+        _selectionLens.layer.zPosition = 1200;
         [self addSubview:_selectionLens];
 
         _outerBorderLayer = [CAShapeLayer layer];
@@ -2272,29 +2280,27 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     if (curX + curW > innerMaxX) curX = innerMaxX - curW;
     CGFloat curY = (CGRectGetHeight(self.bounds) - curH) * 0.5;
 
+    CGRect localRect = CGRectMake(curX, curY, curW, curH);
+    CGRect lensFrame = (self.selectionLens.superview && self.selectionLens.superview != self)
+        ? [self convertRect:localRect toView:self.selectionLens.superview]
+        : localRect;
+
     self.selectionLens.transform = CGAffineTransformIdentity;
     self.selectionLens.maxCornerRadius = curH * 0.5;
-    self.selectionLens.frame = CGRectMake(curX, curY, curW, curH);
+    self.selectionLens.frame = lensFrame;
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens layoutIfNeeded];
 }
 
 - (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
-    UITabBar *tabBar = self.hostTabBar;
-    if (!tabBar) return;
-    NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
-    if (buttons.count == 0) return;
-
-    CGFloat slotW = MAX(48.0, CGRectGetWidth(self.bounds) / (CGFloat)buttons.count);
-    for (UIView *btn in buttons) {
-        CGRect r = [btn.superview convertRect:btn.frame toView:self];
-        CGFloat dist = fabs(CGRectGetMidX(r) - lensMidX);
-        CGFloat raw = MAX(0.0, 1.0 - dist / (slotW * 0.72));
-        CGFloat p = raw * raw * (3.0 - 2.0 * raw);
-        CGFloat scale = 1.0 + 0.17 * p;
-        btn.transform = CGAffineTransformMakeScale(scale, scale);
-        btn.alpha = 0.74 + 0.26 * p;
-    }
+    // 镜片罩在图标上方，通过中央凸透镜网格直接对覆盖像素原位放大，停在半个字上自然保留分界；
+    // 同时根据拖动偏离度叠加微金色取景色调，反拖时沿原路平滑退回。
+    BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    CGFloat travel = MIN(1.0, fabs(lensMidX - self.targetCenterX) / MAX(40.0, CGRectGetWidth(self.bounds) * 0.45));
+    UIColor *goldTint = isDark
+        ? [UIColor colorWithRed:1.0 green:0.84 blue:0.42 alpha:(0.08 + 0.12 * travel)]
+        : [UIColor colorWithRed:1.0 green:0.86 blue:0.48 alpha:(0.10 + 0.14 * travel)];
+    self.selectionLens.glassTintColor = goldTint;
 }
 
 - (void)wcd_resetButtonsTransformAnimated:(BOOL)animated {
@@ -2328,7 +2334,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     CGFloat clamped = MAX(minX, MIN(maxX, x));
 
     self.dragTargetX = clamped;
-    CGFloat curMid = CGRectGetMidX(self.selectionLens.frame);
+    CGRect curLensLocal = (self.selectionLens.superview && self.selectionLens.superview != self) ? [self.selectionLens.superview convertRect:self.selectionLens.frame toView:self] : self.selectionLens.frame;
+    CGFloat curMid = CGRectGetMidX(curLensLocal);
     self.lensCenterX = (curMid >= minX && curMid <= maxX) ? curMid : clamped;
     self.lensVelX = 0.0;
     self.dragGestureVelX = 0.0;
@@ -2383,7 +2390,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.dragHighlightShift += (targetShift - self.dragHighlightShift) * (1.0 - exp(-16.0 * dt));
 
         [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
-        [self wcd_applyHoverScaleToButtonsAtLensX:CGRectGetMidX(self.selectionLens.frame)];
+        [self wcd_applyHoverScaleToButtonsAtLensX:self.lensCenterX];
         return;
     }
 
@@ -2466,7 +2473,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
     NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
     NSInteger count = buttons.count > 0 ? (NSInteger)buttons.count : MAX(1, self.itemCount);
-    CGFloat lensMidX = CGRectGetMidX(self.selectionLens.frame);
+    CGFloat lensMidX = self.lensCenterX;
 
     NSInteger nearestIdx = MAX(0, self.selectedIndex);
     CGRect nearestRect = CGRectZero;
@@ -2517,6 +2524,19 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.lastTickTime = CACurrentMediaTime();
     [self wcd_startPhysicsLink];
 
+    // 松手吸附后取景色调平滑渐变回主题玻璃色
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.16 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!self.isDragging) {
+            BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+            UIColor *restTint = isDark
+                ? [UIColor colorWithWhite:1.0 alpha:0.08]
+                : [UIColor colorWithWhite:1.0 alpha:0.15];
+            [UIView animateWithDuration:0.32 animations:^{
+                self.selectionLens.glassTintColor = restTint;
+            }];
+        }
+    });
+
     return nearestIdx;
 }
 
@@ -2549,7 +2569,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     targetCenterX = MAX(innerMinX + pillW * 0.5, MIN(innerMaxX - pillW * 0.5, targetCenterX));
 
     if (animated && indexChanged) {
-        CGFloat startX = CGRectIsEmpty(self.selectionLens.frame) ? targetCenterX : CGRectGetMidX(self.selectionLens.frame);
+        CGRect startLocal = (self.selectionLens.superview && self.selectionLens.superview != self) ? [self.selectionLens.superview convertRect:self.selectionLens.frame toView:self] : self.selectionLens.frame;
+        CGFloat startX = CGRectIsEmpty(startLocal) ? targetCenterX : CGRectGetMidX(startLocal);
         self.lensCenterX = startX;
         self.targetCenterX = targetCenterX;
         self.transitionTotalDist = fabs(targetCenterX - startX);
@@ -2635,7 +2656,7 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     NSMutableArray<UIView *> *sysButtons = [NSMutableArray array];
     NSMutableArray<UIView *> *customButtons = [NSMutableArray array];
     for (UIView *subview in tabBar.subviews) {
-        if (subview.tag == kWCDFloatingBarTag || subview.hidden || CGRectIsEmpty(subview.frame)) continue;
+        if (subview.tag == kWCDFloatingBarTag || subview.tag == kWCDSelectionLensTag || subview.hidden || CGRectIsEmpty(subview.frame)) continue;
         NSString *clsName = NSStringFromClass([subview class]);
         if ([clsName isEqualToString:@"UITabBarButton"]) {
             [sysButtons addObject:subview];
@@ -2705,7 +2726,7 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     while (pendingViews.count > 0) {
         UIView *subview = pendingViews.lastObject;
         [pendingViews removeLastObject];
-        if (subview.tag == kWCDFloatingBarTag) continue;
+        if (subview.tag == kWCDFloatingBarTag || subview.tag == kWCDSelectionLensTag) continue;
         NSString *clsName = NSStringFromClass([subview class]);
         BOOL isItem = ([clsName isEqualToString:@"UITabBarButton"] || [clsName containsString:@"TabBarItemView"]);
         if (!isItem) [pendingViews addObjectsFromArray:subview.subviews];
@@ -2768,6 +2789,13 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     }
     if (self.subviews.firstObject != floatingView) {
         [self sendSubviewToBack:floatingView];
+    }
+    // 将镜片挂载到 UITabBar 最顶层（罩在图标与文字上方），实现真正的光学局部放大与半字分界
+    if (floatingView.selectionLens.superview != self) {
+        [self addSubview:floatingView.selectionLens];
+    }
+    if (self.subviews.lastObject != floatingView.selectionLens) {
+        [self bringSubviewToFront:floatingView.selectionLens];
     }
 
     if (!floatingView.isDragging && !floatingView.isAnimatingTransition) {
