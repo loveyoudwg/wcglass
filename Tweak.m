@@ -2065,6 +2065,8 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
 // 液滴宽高拉伸/融合回弹弹簧状态
 @property (nonatomic, assign) CGFloat stretchProgress;   // 正值=横向拉长宽扁，负值=到达瞬间竖向融合微弹
 @property (nonatomic, assign) CGFloat stretchVel;
+@property (nonatomic, assign) CGFloat orbProgress;       // 0.0=底栏胶囊，1.0=溢出底栏的正圆镜片（支持负值微缩回弹）
+@property (nonatomic, assign) CGFloat orbVel;
 @property (nonatomic, assign) CGFloat dragTargetX;
 @property (nonatomic, assign) CGFloat dragGestureVelX;
 @property (nonatomic, assign) CGFloat dragHighlightShift;
@@ -2262,34 +2264,51 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 将当前物理状态 (lensCenterX, stretchProgress, dragHighlightShift) 同步渲染到镜片图层
+// 将当前物理状态 (lensCenterX, orbProgress, stretchProgress, dragHighlightShift) 同步渲染到镜片图层
 - (void)wcd_applyLensGeometryWithStretch:(CGFloat)stretch {
     if (CGRectIsEmpty(self.bounds)) return;
     CGFloat pad = 4.0;
+    CGFloat barH = CGRectGetHeight(self.bounds);
     CGFloat baseW = [self wcd_basePillWidth];
     CGFloat baseH = [self wcd_basePillHeight];
 
-    // stretch > 0: 拉伸成宽扁液滴（宽度最多 +78%，高度最多压扁 -26%）
-    // stretch < 0: 到达融合微弹（宽度略收 -12%，高度略鼓 +8%）
+    // 溢出底栏的正圆直径（比底栏高度大 18pt，上下各溢出约 9pt）
+    CGFloat orbDiameter = barH + 18.0;
+    CGFloat orb = MAX(-0.22, MIN(1.18, self.orbProgress));
+
     CGFloat curW, curH;
-    if (stretch >= 0.0) {
-        CGFloat s = MIN(1.15, stretch);
-        curW = baseW * (1.0 + 0.68 * s);
-        curH = baseH * (1.0 - 0.24 * MIN(1.0, s));
+    if (orb >= 0.0) {
+        // 胶囊 -> 溢出底栏的正圆
+        curW = baseW + (orbDiameter - baseW) * orb;
+        curH = baseH + (orbDiameter - baseH) * orb;
     } else {
-        CGFloat b = MAX(-0.40, stretch);
-        curW = baseW * (1.0 + 0.30 * b);
-        curH = baseH * (1.0 - 0.20 * b);
+        // 松手落位时的负向过冲：整体略微缩小再弹回原胶囊尺寸
+        CGFloat shrink = 1.0 + orb * 0.45; // orb=-0.22 -> ~0.90x
+        curW = baseW * shrink;
+        curH = baseH * shrink;
+    }
+
+    // 叠加轻微的速度液态惯性（保持正圆主体轮廓，同时保留灵动拉伸感）
+    CGFloat stretchWeight = (orb > 0.3) ? 0.16 : 0.45;
+    if (stretch >= 0.0) {
+        CGFloat s = MIN(1.0, stretch) * stretchWeight;
+        curW *= (1.0 + 0.38 * s);
+        curH *= (1.0 - 0.14 * s);
+    } else {
+        CGFloat b = MAX(-0.35, stretch) * stretchWeight;
+        curW *= (1.0 + 0.22 * b);
+        curH *= (1.0 - 0.16 * b);
     }
 
     CGFloat innerMinX = pad;
     CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
-    curW = MIN(curW, innerMaxX - innerMinX);
-
     CGFloat curX = self.lensCenterX - curW * 0.5;
-    if (curX < innerMinX) curX = innerMinX;
-    if (curX + curW > innerMaxX) curX = innerMaxX - curW;
-    CGFloat curY = (CGRectGetHeight(self.bounds) - curH) * 0.5;
+    // 正圆溢出状态下允许左右边缘适度溢出底栏以保持图标中心对齐；静息胶囊则严格限制在内边距内
+    CGFloat overflowAllowance = MAX(0.0, orb) * 10.0;
+    if (curX < innerMinX - overflowAllowance) curX = innerMinX - overflowAllowance;
+    if (curX + curW > innerMaxX + overflowAllowance) curX = innerMaxX + overflowAllowance - curW;
+
+    CGFloat curY = (barH - curH) * 0.5;
 
     CGRect localRect = CGRectMake(curX, curY, curW, curH);
     CGRect lensFrame = (self.selectionLens.superview && self.selectionLens.superview != self)
@@ -2297,7 +2316,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         : localRect;
 
     self.selectionLens.transform = CGAffineTransformIdentity;
-    self.selectionLens.maxCornerRadius = curH * 0.5;
+    self.selectionLens.maxCornerRadius = MIN(curW, curH) * 0.5;
     self.selectionLens.frame = lensFrame;
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens layoutIfNeeded];
@@ -2364,6 +2383,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.lensCenterX = (curMid >= minX && curMid <= maxX) ? curMid : clamped;
     self.lensVelX = 0.0;
     self.dragGestureVelX = 0.0;
+    self.orbVel = 4.5; // 按住滑动瞬间给正圆膨胀初速度
     self.lastTickTime = CACurrentMediaTime();
 
     [self wcd_startPhysicsLink];
@@ -2392,24 +2412,22 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.lensCenterX += (self.dragTargetX - self.lensCenterX) * followAlpha;
         CGFloat actualVel = (self.lensCenterX - prevX) / dt;
 
-        // 手指停住时速度自然衰减，镜片留在指下并收窄
         self.dragGestureVelX *= exp(-10.0 * dt);
         CGFloat combinedVel = (fabs(self.dragGestureVelX) > fabs(actualVel)) ? self.dragGestureVelX : actualVel;
         self.lensVelX = self.lensVelX * 0.50 + combinedVel * 0.50;
 
-        // 2. 拉伸目标由“移动速度 + 手指拖拽拉扯距离”共同决定，来回滑动时明显拉长变扁
-        CGFloat speedFactor = MIN(1.0, fabs(self.lensVelX) / 420.0);
-        CGFloat pullLag = MIN(1.0, fabs(self.dragTargetX - self.lensCenterX) / 26.0);
-        CGFloat targetStretch = MIN(1.10, MAX(speedFactor, pullLag * 0.95) + speedFactor * 0.15);
+        // 2. 按住滑动时：欠阻尼弹簧膨胀成溢出底栏的正圆（orbProgress -> 1.0）
+        CGFloat orbAcc = 240.0 * (1.0 - self.orbProgress) - 18.0 * self.orbVel;
+        self.orbVel += orbAcc * dt;
+        self.orbProgress += self.orbVel * dt;
 
-        // 拉伸时快速响应，停手收窄时带微弹性回缩
-        CGFloat stretchSpringK = (targetStretch > self.stretchProgress) ? 260.0 : 180.0;
-        CGFloat stretchDamping = (targetStretch > self.stretchProgress) ? 22.0 : 18.0;
-        CGFloat stretchAcc = stretchSpringK * (targetStretch - self.stretchProgress) - stretchDamping * self.stretchVel;
+        // 3. 叠加轻微速度拉伸，停手归 0 保持正圆
+        CGFloat speedFactor = MIN(1.0, fabs(self.lensVelX) / 520.0);
+        CGFloat stretchAcc = 220.0 * (speedFactor - self.stretchProgress) - 20.0 * self.stretchVel;
         self.stretchVel += stretchAcc * dt;
         self.stretchProgress += self.stretchVel * dt;
 
-        // 3. 亮光随拖动方向偏移，停手平滑回中
+        // 4. 细高光随拖动方向移动，停手平滑回中
         CGFloat dir = (fabs(self.lensVelX) > 12.0) ? ((self.lensVelX > 0) ? 1.0 : -1.0) : 0.0;
         CGFloat targetShift = dir * MIN(1.0, fabs(self.lensVelX) / 360.0);
         self.dragHighlightShift += (targetShift - self.dragHighlightShift) * (1.0 - exp(-16.0 * dt));
@@ -2423,50 +2441,44 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.transitionElapsed += dt;
         CGFloat distToTarget = self.targetCenterX - self.lensCenterX;
 
-        // 阶段一 (前 0.075s)：先拉伸成小液滴，蓄力起跳
+        // 阶段一 (前 0.075s)：点击切换时先膨胀成小液滴蓄力起跳
         if (self.transitionElapsed < 0.075 && self.transitionTotalDist > 18.0) {
             CGFloat t = self.transitionElapsed / 0.075;
-            CGFloat distScale = MIN(1.0, self.transitionTotalDist / 140.0);
-            CGFloat targetStretch = (0.72 + 0.35 * distScale) * sin(t * M_PI_2);
-            self.stretchProgress += (targetStretch - self.stretchProgress) * (1.0 - exp(-30.0 * dt));
-            // 蓄力同时轻微向目标方向探出
+            CGFloat targetOrb = 0.65 * sin(t * M_PI_2);
+            self.orbProgress += (targetOrb - self.orbProgress) * (1.0 - exp(-28.0 * dt));
+            self.stretchProgress += (0.75 * sin(t * M_PI_2) - self.stretchProgress) * (1.0 - exp(-28.0 * dt));
             self.lensCenterX += self.transitionDir * (self.transitionTotalDist * 0.08) * (dt / 0.075);
             self.dragHighlightShift += (self.transitionDir * 0.92 - self.dragHighlightShift) * (1.0 - exp(-24.0 * dt));
             [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
             return;
         }
 
-        // 阶段二 & 三：液滴高速滑行 -> 稍微越过目标 -> 到达后融合回弹
-        // 欠阻尼弹簧驱动位置，自然产生“稍微越过再弹回”
+        // 阶段二 & 三：滑行吸附到目标图标 -> 从正圆缩小回弹回底栏胶囊
         CGFloat posK = 240.0;
         CGFloat posDamp = 17.5;
         CGFloat posAcc = posK * distToTarget - posDamp * self.lensVelX;
         self.lensVelX += posAcc * dt;
         self.lensCenterX += self.lensVelX * dt;
 
-        // 检测到达目标（或越过目标点瞬间），触发液滴“融合回弹”负向挤压冲量
-        if (!self.transitionFusionTriggered && fabs(self.targetCenterX - self.lensCenterX) < 14.0 && self.transitionElapsed > 0.11) {
+        if (!self.transitionFusionTriggered && fabs(self.targetCenterX - self.lensCenterX) < 16.0 && self.transitionElapsed > 0.09) {
             self.transitionFusionTriggered = YES;
-            self.stretchVel = -5.8; // 负向速度让液滴在到达时收缩微鼓再弹回原状
+            self.orbVel = -6.2;     // 到达图标瞬间触发缩小过冲回弹
+            self.stretchVel = -4.2;
         }
 
-        CGFloat targetStretch;
-        if (!self.transitionFusionTriggered) {
-            // 滑行中保持液滴拉长形态（随速度动态变化）
-            CGFloat velFactor = MIN(1.05, fabs(self.lensVelX) / 480.0);
-            targetStretch = MAX(0.42, velFactor * 0.95);
-        } else {
-            // 到达后目标归 0，依靠负向 stretchVel 完成融合回弹
-            targetStretch = 0.0;
-        }
+        // 正圆收缩弹簧：滑行途中保持膨胀，到达目标后欠阻尼缩小回弹至 0.0
+        CGFloat targetOrb = self.transitionFusionTriggered ? 0.0 : (self.orbProgress > 0.5 ? 0.85 : 0.45);
+        CGFloat orbK = self.transitionFusionTriggered ? 215.0 : 160.0;
+        CGFloat orbDamp = self.transitionFusionTriggered ? 13.0 : 18.0;
+        CGFloat orbAcc = orbK * (targetOrb - self.orbProgress) - orbDamp * self.orbVel;
+        self.orbVel += orbAcc * dt;
+        self.orbProgress += self.orbVel * dt;
 
-        CGFloat sK = self.transitionFusionTriggered ? 210.0 : 190.0;
-        CGFloat sDamp = self.transitionFusionTriggered ? 13.5 : 18.0;
-        CGFloat sAcc = sK * (targetStretch - self.stretchProgress) - sDamp * self.stretchVel;
+        CGFloat targetStretch = self.transitionFusionTriggered ? 0.0 : MIN(0.85, fabs(self.lensVelX) / 520.0);
+        CGFloat sAcc = 200.0 * (targetStretch - self.stretchProgress) - 15.0 * self.stretchVel;
         self.stretchVel += sAcc * dt;
         self.stretchProgress += self.stretchVel * dt;
 
-        // 亮光在滑行期指向运动方向，到达后回中
         CGFloat targetShift = self.transitionFusionTriggered
             ? 0.0
             : (self.transitionDir * MIN(1.0, fabs(self.lensVelX) / 400.0));
@@ -2474,13 +2486,15 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
         [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
 
-        // 稳定判定：位置、速度、形变均收敛则停止 DisplayLink 省电
         BOOL posSettled = (fabs(self.targetCenterX - self.lensCenterX) < 0.35 && fabs(self.lensVelX) < 4.0);
+        BOOL orbSettled = (fabs(self.orbProgress) < 0.008 && fabs(self.orbVel) < 0.08);
         BOOL shapeSettled = (fabs(self.stretchProgress) < 0.008 && fabs(self.stretchVel) < 0.08);
-        if ((posSettled && shapeSettled && self.transitionElapsed > 0.25) || self.transitionElapsed > 1.1) {
+        if ((posSettled && orbSettled && shapeSettled && self.transitionElapsed > 0.25) || self.transitionElapsed > 1.2) {
             self.isAnimatingTransition = NO;
             self.lensCenterX = self.targetCenterX;
             self.lensVelX = 0.0;
+            self.orbProgress = 0.0;
+            self.orbVel = 0.0;
             self.stretchProgress = 0.0;
             self.stretchVel = 0.0;
             self.dragHighlightShift = 0.0;
@@ -2613,6 +2627,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.lensCenterX = targetCenterX;
         self.targetCenterX = targetCenterX;
         self.lensVelX = 0.0;
+        self.orbProgress = 0.0;
+        self.orbVel = 0.0;
         self.stretchProgress = 0.0;
         self.stretchVel = 0.0;
         self.dragHighlightShift = 0.0;
