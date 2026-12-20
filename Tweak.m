@@ -2146,11 +2146,7 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
 // 液滴宽高拉伸/融合回弹弹簧状态
 @property (nonatomic, assign) CGFloat stretchProgress;   // 正值=横向拉长宽扁，负值=到达瞬间竖向融合微弹
 @property (nonatomic, assign) CGFloat stretchVel;
-@property (nonatomic, assign) CGFloat orbProgress;       // 0.0=底栏胶囊，1.0=溢出底栏的正圆镜片（支持负值微缩回弹）
-@property (nonatomic, assign) CGFloat orbVel;
 @property (nonatomic, assign) CGFloat dragTargetX;
-@property (nonatomic, assign) CGFloat dragAnchorX;        // 上一个吸附/起拖图标中心（用于拽拉张力）
-@property (nonatomic, assign) NSInteger dragLastSnapIdx;  // 拖动中最近一次吸附的图标索引
 @property (nonatomic, assign) CGFloat dragGestureVelX;
 @property (nonatomic, assign) CGFloat dragHighlightShift;
 
@@ -2374,52 +2370,34 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 将当前物理状态 (lensCenterX, orbProgress, stretchProgress, dragHighlightShift) 同步渲染到镜片图层
+// 将当前物理状态 (lensCenterX, stretchProgress, dragHighlightShift) 同步渲染到镜片图层
 - (void)wcd_applyLensGeometryWithStretch:(CGFloat)stretch {
     if (CGRectIsEmpty(self.bounds)) return;
     CGFloat pad = 4.0;
-    CGFloat barH = CGRectGetHeight(self.bounds);
     CGFloat baseW = [self wcd_basePillWidth];
     CGFloat baseH = [self wcd_basePillHeight];
 
-    // 溢出底栏的同款椭圆胶囊（宽大于高，上下各溢出约 7pt，保持与底栏一致的椭圆比例）
-    CGFloat overflowH = barH + 14.0;
-    CGFloat overflowW = MAX(baseW + 22.0, overflowH + 22.0);
-    CGFloat orb = MAX(-0.22, MIN(1.18, self.orbProgress));
-
+    // stretch > 0: 拉伸成宽扁液滴（宽度最多 +78%，高度最多压扁 -26%）
+    // stretch < 0: 到达融合微弹（宽度略收 -12%，高度略鼓 +8%）
     CGFloat curW, curH;
-    if (orb >= 0.0) {
-        // 静息胶囊 -> 溢出底栏的大椭圆胶囊
-        curW = baseW + (overflowW - baseW) * orb;
-        curH = baseH + (overflowH - baseH) * orb;
-    } else {
-        // 松手落位时的负向过冲：整体略微缩小再弹回原胶囊尺寸
-        CGFloat shrink = 1.0 + orb * 0.45;
-        curW = baseW * shrink;
-        curH = baseH * shrink;
-    }
-
-    // 叠加拽拉与速度液态拉伸（离开上一个图标拽拉时明显拉长，吸附瞬间微收）
-    CGFloat stretchWeight = (orb > 0.3) ? 0.52 : 0.45;
     if (stretch >= 0.0) {
-        CGFloat s = MIN(1.15, stretch) * stretchWeight;
-        curW *= (1.0 + 0.34 * s);
-        curH *= (1.0 - 0.12 * MIN(1.0, s));
+        CGFloat s = MIN(1.15, stretch);
+        curW = baseW * (1.0 + 0.68 * s);
+        curH = baseH * (1.0 - 0.24 * MIN(1.0, s));
     } else {
-        CGFloat b = MAX(-0.35, stretch) * stretchWeight;
-        curW *= (1.0 + 0.22 * b);
-        curH *= (1.0 - 0.16 * b);
+        CGFloat b = MAX(-0.40, stretch);
+        curW = baseW * (1.0 + 0.30 * b);
+        curH = baseH * (1.0 - 0.20 * b);
     }
 
     CGFloat innerMinX = pad;
     CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
-    CGFloat curX = self.lensCenterX - curW * 0.5;
-    // 正圆溢出状态下允许左右边缘适度溢出底栏以保持图标中心对齐；静息胶囊则严格限制在内边距内
-    CGFloat overflowAllowance = MAX(0.0, orb) * 10.0;
-    if (curX < innerMinX - overflowAllowance) curX = innerMinX - overflowAllowance;
-    if (curX + curW > innerMaxX + overflowAllowance) curX = innerMaxX + overflowAllowance - curW;
+    curW = MIN(curW, innerMaxX - innerMinX);
 
-    CGFloat curY = (barH - curH) * 0.5;
+    CGFloat curX = self.lensCenterX - curW * 0.5;
+    if (curX < innerMinX) curX = innerMinX;
+    if (curX + curW > innerMaxX) curX = innerMaxX - curW;
+    CGFloat curY = (CGRectGetHeight(self.bounds) - curH) * 0.5;
 
     CGRect localRect = CGRectMake(curX, curY, curW, curH);
     CGRect lensFrame = (self.selectionLens.superview && self.selectionLens.superview != self)
@@ -2427,7 +2405,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         : localRect;
 
     self.selectionLens.transform = CGAffineTransformIdentity;
-    self.selectionLens.maxCornerRadius = MIN(curW, curH) * 0.5;
+    self.selectionLens.maxCornerRadius = curH * 0.5;
     self.selectionLens.frame = lensFrame;
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens layoutIfNeeded];
@@ -2492,11 +2470,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     CGRect curLensLocal = (self.selectionLens.superview && self.selectionLens.superview != self) ? [self.selectionLens.superview convertRect:self.selectionLens.frame toView:self] : self.selectionLens.frame;
     CGFloat curMid = CGRectGetMidX(curLensLocal);
     self.lensCenterX = (curMid >= minX && curMid <= maxX) ? curMid : clamped;
-    self.dragAnchorX = self.lensCenterX;
-    self.dragLastSnapIdx = MAX(0, self.selectedIndex);
     self.lensVelX = 0.0;
     self.dragGestureVelX = 0.0;
-    self.orbVel = 4.5; // 按住滑动瞬间给溢出椭圆膨胀初速度
     self.lastTickTime = CACurrentMediaTime();
 
     [self wcd_startPhysicsLink];
@@ -2519,78 +2494,30 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     if (dt <= 0.0001 || dt > 0.05) dt = 1.0 / 60.0;
 
     if (self.isDragging) {
-        // 1. 计算所有图标真实中心点，实现「上一个图标拽拉」+「快到下一个图标明显吸附」
-        UITabBar *tabBar = self.hostTabBar;
-        NSArray<UIView *> *buttons = tabBar ? wcd_collectActiveTabButtons(tabBar, nil) : nil;
-        NSInteger count = buttons.count > 0 ? (NSInteger)buttons.count : MAX(1, self.itemCount);
-        CGFloat slotW = MAX(48.0, (CGRectGetWidth(self.bounds) - 8.0) / (CGFloat)count);
-
-        NSInteger nearestIdx = self.dragLastSnapIdx;
-        CGFloat nearestX = self.dragTargetX;
-        CGFloat nearestDist = CGFLOAT_MAX;
-        for (NSInteger i = 0; i < count; i++) {
-            CGFloat bx;
-            if (i < (NSInteger)buttons.count) {
-                CGRect r = [buttons[i].superview convertRect:buttons[i].frame toView:self];
-                bx = CGRectGetMidX(r);
-            } else {
-                bx = 4.0 + (i + 0.5) * slotW;
-            }
-            CGFloat d = fabs(self.dragTargetX - bx);
-            if (d < nearestDist) {
-                nearestDist = d;
-                nearestIdx = i;
-                nearestX = bx;
-            }
-        }
-
-        CGFloat effectiveTargetX = self.dragTargetX;
-        CGFloat tetherStretch = 0.0;
-
-        if (nearestIdx != self.dragLastSnapIdx && nearestDist < slotW * 0.42) {
-            // 快到下一个图标：明显磁吸过去，并触发一次轻脆的吸附弹性脉冲
-            CGFloat pull = 1.0 - (nearestDist / (slotW * 0.42));
-            CGFloat magnet = 0.48 + 0.44 * pull * pull;
-            effectiveTargetX = self.dragTargetX + (nearestX - self.dragTargetX) * magnet;
-            if (nearestDist < slotW * 0.28) {
-                self.dragLastSnapIdx = nearestIdx;
-                self.dragAnchorX = nearestX;
-                self.stretchVel = -3.8; // 吸附落定瞬间的微收缩回弹
-                self.orbVel += 1.4;
-            }
-        } else {
-            // 正在从上一个图标拽拉离开：产生明显的向后拽拉阻尼与拉长形变
-            CGFloat distFromAnchor = fabs(self.dragTargetX - self.dragAnchorX);
-            CGFloat ratio = MIN(1.0, distFromAnchor / (slotW * 0.55));
-            // 离开前 45% 距离内向 anchor 回拽，形成“粘连拽拉”手感
-            CGFloat tetherPull = (1.0 - ratio) * 0.34;
-            effectiveTargetX = self.dragTargetX + (self.dragAnchorX - self.dragTargetX) * tetherPull;
-            tetherStretch = sin(ratio * M_PI) * 0.85;
-        }
-
-        // 2. 镜片中心弹性追随磁吸/拽拉后的目标位置（帧率无关）
+        // 1. 镜片中心弹性追随手指（帧率无关）
         CGFloat prevX = self.lensCenterX;
-        CGFloat followAlpha = 1.0 - exp(-20.0 * dt);
-        self.lensCenterX += (effectiveTargetX - self.lensCenterX) * followAlpha;
+        CGFloat followAlpha = 1.0 - exp(-22.0 * dt);
+        self.lensCenterX += (self.dragTargetX - self.lensCenterX) * followAlpha;
         CGFloat actualVel = (self.lensCenterX - prevX) / dt;
 
+        // 手指停住时速度自然衰减，镜片留在指下并收窄
         self.dragGestureVelX *= exp(-10.0 * dt);
         CGFloat combinedVel = (fabs(self.dragGestureVelX) > fabs(actualVel)) ? self.dragGestureVelX : actualVel;
         self.lensVelX = self.lensVelX * 0.50 + combinedVel * 0.50;
 
-        // 3. 按住滑动时：欠阻尼弹簧膨胀成溢出底栏的大椭圆（orbProgress -> 1.0）
-        CGFloat orbAcc = 240.0 * (1.0 - self.orbProgress) - 18.0 * self.orbVel;
-        self.orbVel += orbAcc * dt;
-        self.orbProgress += self.orbVel * dt;
+        // 2. 拉伸目标由“移动速度 + 手指拖拽拉扯距离”共同决定，来回滑动时明显拉长变扁
+        CGFloat speedFactor = MIN(1.0, fabs(self.lensVelX) / 420.0);
+        CGFloat pullLag = MIN(1.0, fabs(self.dragTargetX - self.lensCenterX) / 26.0);
+        CGFloat targetStretch = MIN(1.10, MAX(speedFactor, pullLag * 0.95) + speedFactor * 0.15);
 
-        // 4. 拽拉张力 + 速度共同驱动椭圆拉长
-        CGFloat speedFactor = MIN(1.0, fabs(self.lensVelX) / 480.0);
-        CGFloat targetStretch = MIN(1.10, MAX(speedFactor, tetherStretch));
-        CGFloat stretchAcc = 230.0 * (targetStretch - self.stretchProgress) - 19.0 * self.stretchVel;
+        // 拉伸时快速响应，停手收窄时带微弹性回缩
+        CGFloat stretchSpringK = (targetStretch > self.stretchProgress) ? 260.0 : 180.0;
+        CGFloat stretchDamping = (targetStretch > self.stretchProgress) ? 22.0 : 18.0;
+        CGFloat stretchAcc = stretchSpringK * (targetStretch - self.stretchProgress) - stretchDamping * self.stretchVel;
         self.stretchVel += stretchAcc * dt;
         self.stretchProgress += self.stretchVel * dt;
 
-        // 5. 细高光随拖动方向移动，停手平滑回中
+        // 3. 亮光随拖动方向偏移，停手平滑回中
         CGFloat dir = (fabs(self.lensVelX) > 12.0) ? ((self.lensVelX > 0) ? 1.0 : -1.0) : 0.0;
         CGFloat targetShift = dir * MIN(1.0, fabs(self.lensVelX) / 360.0);
         self.dragHighlightShift += (targetShift - self.dragHighlightShift) * (1.0 - exp(-16.0 * dt));
@@ -2604,44 +2531,50 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.transitionElapsed += dt;
         CGFloat distToTarget = self.targetCenterX - self.lensCenterX;
 
-        // 阶段一 (前 0.075s)：点击切换时先膨胀成小液滴蓄力起跳
+        // 阶段一 (前 0.075s)：先拉伸成小液滴，蓄力起跳
         if (self.transitionElapsed < 0.075 && self.transitionTotalDist > 18.0) {
             CGFloat t = self.transitionElapsed / 0.075;
-            CGFloat targetOrb = 0.65 * sin(t * M_PI_2);
-            self.orbProgress += (targetOrb - self.orbProgress) * (1.0 - exp(-28.0 * dt));
-            self.stretchProgress += (0.75 * sin(t * M_PI_2) - self.stretchProgress) * (1.0 - exp(-28.0 * dt));
+            CGFloat distScale = MIN(1.0, self.transitionTotalDist / 140.0);
+            CGFloat targetStretch = (0.72 + 0.35 * distScale) * sin(t * M_PI_2);
+            self.stretchProgress += (targetStretch - self.stretchProgress) * (1.0 - exp(-30.0 * dt));
+            // 蓄力同时轻微向目标方向探出
             self.lensCenterX += self.transitionDir * (self.transitionTotalDist * 0.08) * (dt / 0.075);
             self.dragHighlightShift += (self.transitionDir * 0.92 - self.dragHighlightShift) * (1.0 - exp(-24.0 * dt));
             [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
             return;
         }
 
-        // 阶段二 & 三：滑行吸附到目标图标 -> 从正圆缩小回弹回底栏胶囊
+        // 阶段二 & 三：液滴高速滑行 -> 稍微越过目标 -> 到达后融合回弹
+        // 欠阻尼弹簧驱动位置，自然产生“稍微越过再弹回”
         CGFloat posK = 240.0;
         CGFloat posDamp = 17.5;
         CGFloat posAcc = posK * distToTarget - posDamp * self.lensVelX;
         self.lensVelX += posAcc * dt;
         self.lensCenterX += self.lensVelX * dt;
 
-        if (!self.transitionFusionTriggered && fabs(self.targetCenterX - self.lensCenterX) < 16.0 && self.transitionElapsed > 0.09) {
+        // 检测到达目标（或越过目标点瞬间），触发液滴“融合回弹”负向挤压冲量
+        if (!self.transitionFusionTriggered && fabs(self.targetCenterX - self.lensCenterX) < 14.0 && self.transitionElapsed > 0.11) {
             self.transitionFusionTriggered = YES;
-            self.orbVel = -6.2;     // 到达图标瞬间触发缩小过冲回弹
-            self.stretchVel = -4.2;
+            self.stretchVel = -5.8; // 负向速度让液滴在到达时收缩微鼓再弹回原状
         }
 
-        // 正圆收缩弹簧：滑行途中保持膨胀，到达目标后欠阻尼缩小回弹至 0.0
-        CGFloat targetOrb = self.transitionFusionTriggered ? 0.0 : (self.orbProgress > 0.5 ? 0.85 : 0.45);
-        CGFloat orbK = self.transitionFusionTriggered ? 215.0 : 160.0;
-        CGFloat orbDamp = self.transitionFusionTriggered ? 13.0 : 18.0;
-        CGFloat orbAcc = orbK * (targetOrb - self.orbProgress) - orbDamp * self.orbVel;
-        self.orbVel += orbAcc * dt;
-        self.orbProgress += self.orbVel * dt;
+        CGFloat targetStretch;
+        if (!self.transitionFusionTriggered) {
+            // 滑行中保持液滴拉长形态（随速度动态变化）
+            CGFloat velFactor = MIN(1.05, fabs(self.lensVelX) / 480.0);
+            targetStretch = MAX(0.42, velFactor * 0.95);
+        } else {
+            // 到达后目标归 0，依靠负向 stretchVel 完成融合回弹
+            targetStretch = 0.0;
+        }
 
-        CGFloat targetStretch = self.transitionFusionTriggered ? 0.0 : MIN(0.85, fabs(self.lensVelX) / 520.0);
-        CGFloat sAcc = 200.0 * (targetStretch - self.stretchProgress) - 15.0 * self.stretchVel;
+        CGFloat sK = self.transitionFusionTriggered ? 210.0 : 190.0;
+        CGFloat sDamp = self.transitionFusionTriggered ? 13.5 : 18.0;
+        CGFloat sAcc = sK * (targetStretch - self.stretchProgress) - sDamp * self.stretchVel;
         self.stretchVel += sAcc * dt;
         self.stretchProgress += self.stretchVel * dt;
 
+        // 亮光在滑行期指向运动方向，到达后回中
         CGFloat targetShift = self.transitionFusionTriggered
             ? 0.0
             : (self.transitionDir * MIN(1.0, fabs(self.lensVelX) / 400.0));
@@ -2649,15 +2582,13 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
         [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
 
+        // 稳定判定：位置、速度、形变均收敛则停止 DisplayLink 省电
         BOOL posSettled = (fabs(self.targetCenterX - self.lensCenterX) < 0.35 && fabs(self.lensVelX) < 4.0);
-        BOOL orbSettled = (fabs(self.orbProgress) < 0.008 && fabs(self.orbVel) < 0.08);
         BOOL shapeSettled = (fabs(self.stretchProgress) < 0.008 && fabs(self.stretchVel) < 0.08);
-        if ((posSettled && orbSettled && shapeSettled && self.transitionElapsed > 0.25) || self.transitionElapsed > 1.2) {
+        if ((posSettled && shapeSettled && self.transitionElapsed > 0.25) || self.transitionElapsed > 1.1) {
             self.isAnimatingTransition = NO;
             self.lensCenterX = self.targetCenterX;
             self.lensVelX = 0.0;
-            self.orbProgress = 0.0;
-            self.orbVel = 0.0;
             self.stretchProgress = 0.0;
             self.stretchVel = 0.0;
             self.dragHighlightShift = 0.0;
@@ -2790,8 +2721,6 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.lensCenterX = targetCenterX;
         self.targetCenterX = targetCenterX;
         self.lensVelX = 0.0;
-        self.orbProgress = 0.0;
-        self.orbVel = 0.0;
         self.stretchProgress = 0.0;
         self.stretchVel = 0.0;
         self.dragHighlightShift = 0.0;
@@ -5162,14 +5091,13 @@ static void wcl_decorateContextMenu(UIView *menuView) {
     if (menuView.subviews.firstObject != glass) [menuView sendSubviewToBack:glass];
 }
 
-// 主页右上角「+」号菜单液态玻璃化（参考 YanAndFish 厚透镜 + rdev 弹性触控 + 浅深色自适应文字图标）
+// 主页右上角「+」号菜单液态玻璃化（晶莹剔透 + 彻底去黑边 + 保留原生点击响应）
 static void wcl_stylePlusMenuItemsRecursive(UIView *v, UIColor *fgColor, BOOL apply, int depth) {
     if (!v || depth > 5) return;
     if (v.tag == kWCLPlusMenuGlassTag) return;
 
     if ([v isKindOfClass:[UIControl class]]) {
         wcl_setBgClearedByUs(v, apply);
-        if (apply) wcl_attachElasticFeedback(v);
     }
     if ([v isKindOfClass:[UILabel class]]) {
         wcl_trySetTextColorOnObject(v, fgColor, !apply);
@@ -5178,18 +5106,16 @@ static void wcl_stylePlusMenuItemsRecursive(UIView *v, UIColor *fgColor, BOOL ap
     if ([v isKindOfClass:[UIImageView class]]) {
         UIImageView *iv = (UIImageView *)v;
         CGFloat w = CGRectGetWidth(iv.bounds), h = CGRectGetHeight(iv.bounds);
-        // 仅对菜单内小图标应用浅深色自适应着色，大背景图由外层隐藏
-        if (w >= 12.0 && w <= 38.0 && h >= 12.0 && h <= 38.0 && iv.image) {
+        if (w >= 12.0 && w <= 38.0 && h >= 12.0 && h <= 38.0 && iv.image && iv.subviews.count == 0) {
             if (apply) {
                 if (iv.image.renderingMode != UIImageRenderingModeAlwaysTemplate) {
                     iv.image = [iv.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
                 }
                 iv.tintColor = fgColor;
             }
+            return;
         }
-        return;
     }
-    // 细分割线柔化为玻璃半透明细线
     CGFloat w = CGRectGetWidth(v.bounds), h = CGRectGetHeight(v.bounds);
     if (w >= 60.0 && h > 0.0 && h <= 1.5 && v.subviews.count == 0) {
         if (apply) {
@@ -5239,44 +5165,61 @@ static void wcl_clearPlusMenuNativeBgRecursive(UIView *v, CGFloat cardW, CGFloat
     if (!v || depth > 5) return;
     if (v.tag == kWCLPlusMenuGlassTag) return;
 
-    wcl_setBgClearedByUs(v, clear);
-    if (clear) {
-        wcl_setOpaqueByUs(v, NO);
-        wcl_setLayerVisualsForBubble(v, YES);
+    if ([v isKindOfClass:[UIImageView class]]) {
+        // 仅清除容器图像与边框，不隐藏包含按钮的容器视图（避免点击无反应）
+        wcl_markNativeBubbleImageView((UIImageView *)v, clear);
     } else {
-        wcl_restoreOpaqueByUs(v);
-        wcl_setLayerVisualsForBubble(v, NO);
+        wcl_setBgClearedByUs(v, clear);
+        if (clear) {
+            wcl_setOpaqueByUs(v, NO);
+            wcl_setLayerVisualsForBubble(v, YES);
+        } else {
+            wcl_restoreOpaqueByUs(v);
+            wcl_setLayerVisualsForBubble(v, NO);
+        }
+        wcl_clearLayersInView(v, cardW, cardH, NO, clear);
     }
-    wcl_clearLayersInView(v, cardW, cardH, NO, clear);
 
     for (UIView *sub in [v.subviews copy]) {
         if (sub.tag == kWCLPlusMenuGlassTag) continue;
         NSString *cls = NSStringFromClass([sub class]);
         CGFloat w = CGRectGetWidth(sub.frame), h = CGRectGetHeight(sub.frame);
+        BOOL hasInteractive = wcl_containsInteractiveOrInput(sub);
 
         if ([sub isKindOfClass:[UIVisualEffectView class]]) {
-            wcl_setVisualEffectByUs((UIVisualEffectView *)sub, clear);
-            wcl_setViewHiddenByUs(sub, clear);
+            UIVisualEffectView *ev = (UIVisualEffectView *)sub;
+            wcl_setVisualEffectByUs(ev, clear);
+            wcl_setBgClearedByUs(ev, clear);
+            wcl_setBgClearedByUs(ev.contentView, clear);
+            if (!hasInteractive && ev.contentView.subviews.count == 0) {
+                wcl_setViewHiddenByUs(ev, clear);
+            } else {
+                wcl_setViewHiddenByUs(ev, NO);
+                wcl_clearPlusMenuNativeBgRecursive(ev.contentView, cardW, cardH, depth + 1, clear);
+            }
             continue;
         }
         if ([sub isKindOfClass:[UIImageView class]]) {
-            BOOL isMenuSmallIcon = (w >= 12.0 && w <= 38.0 && h >= 12.0 && h <= 38.0 && CGRectGetMinY(sub.frame) >= 8.0);
+            BOOL isMenuSmallIcon = (w >= 12.0 && w <= 38.0 && h >= 12.0 && h <= 38.0 && CGRectGetMinY(sub.frame) >= 8.0 && sub.subviews.count == 0);
             if (!isMenuSmallIcon) {
-                // 直接替换掉原菜单的深色背景图、黑色边框图和顶部小三角
+                // wcl_markNativeBubbleImageView 仅在 subviews.count == 0 时隐藏，含子按钮时保持 hidden=NO 仅清空底图与黑边
                 wcl_markNativeBubbleImageView((UIImageView *)sub, clear);
-                wcl_setViewHiddenByUs(sub, clear);
+                if (sub.subviews.count > 0) {
+                    wcl_clearPlusMenuNativeBgRecursive(sub, cardW, cardH, depth + 1, clear);
+                }
                 continue;
             }
         }
         BOOL isBgNamed = ([cls containsString:@"Background"] || [cls containsString:@"BgView"] ||
                           [cls containsString:@"Border"] || [cls containsString:@"Shadow"] ||
                           [cls containsString:@"Backdrop"]);
-        if (isBgNamed && !wcl_containsInteractiveOrInput(sub)) {
+        if (isBgNamed && !hasInteractive && sub.subviews.count == 0) {
             wcl_setViewHiddenByUs(sub, clear);
             continue;
         }
         if ([sub isKindOfClass:[UITableView class]] || [sub isKindOfClass:[UITableViewCell class]] ||
-            [cls containsString:@"ContentView"] || [cls containsString:@"Menu"]) {
+            [cls containsString:@"ContentView"] || [cls containsString:@"Menu"] || hasInteractive) {
+            wcl_setViewHiddenByUs(sub, NO);
             wcl_clearPlusMenuNativeBgRecursive(sub, cardW, cardH, depth + 1, clear);
         }
     }
@@ -5305,21 +5248,22 @@ static void wcl_decoratePlusMenu(UIView *rootView) {
         return;
     }
 
-    // 1. 彻底清除 card 及其内部所有原黑色背景/边框图、layer.contents、layer.borderWidth
+    // 1. 清除 card 及其内部原黑色背景/边框图，绝不隐藏包含交互按钮的容器
+    wcl_setViewHiddenByUs(card, NO);
     wcl_setClipsToBoundsByUs(card, NO);
     wcl_clearPlusMenuNativeBgRecursive(card, cardW, cardH, 0, YES);
 
-    // 2. 同步清除 rootView 上可能位于 card 背后的深色底图、黑边与三角箭头
+    // 2. 同步清除 rootView 上位于 card 背后的纯装饰深色底图、黑边与三角箭头（不碰含交互控件的视图）
     if (card != rootView) {
         CGRect cardInRoot = [card.superview convertRect:card.frame toView:rootView];
         for (UIView *sub in rootView.subviews) {
             if (sub == card || sub.tag == kWCLPlusMenuGlassTag) continue;
+            if (wcl_containsInteractiveOrInput(sub)) continue;
             if ([sub isKindOfClass:[UIImageView class]]) {
                 if (CGRectIntersectsRect(sub.frame, CGRectInset(cardInRoot, -16.0, -16.0))) {
                     wcl_markNativeBubbleImageView((UIImageView *)sub, YES);
-                    wcl_setViewHiddenByUs(sub, YES);
                 }
-            } else if (!wcl_containsInteractiveOrInput(sub) &&
+            } else if (sub.subviews.count == 0 &&
                        CGRectIntersectsRect(sub.frame, cardInRoot) &&
                        CGRectGetWidth(sub.frame) <= cardW + 24.0 &&
                        CGRectGetHeight(sub.frame) <= cardH + 24.0) {
@@ -5328,10 +5272,11 @@ static void wcl_decoratePlusMenu(UIView *rootView) {
         }
     }
 
-    // 3. 替换为与聊天气泡同级晶莹剔透的厚透镜液态玻璃
+    // 3. 替换为与聊天气泡同级晶莹剔透的厚透镜液态玻璃（userInteractionEnabled=NO 确保不挡点击）
     if (!glass) {
         glass = [[WCLLiquidCapsuleView alloc] initWithFrame:card.bounds];
         glass.tag = kWCLPlusMenuGlassTag;
+        glass.userInteractionEnabled = NO;
         glass.capsuleMode = NO;
         glass.maxCornerRadius = 18.0;
         glass.enableShadow = YES;
@@ -5343,7 +5288,6 @@ static void wcl_decoratePlusMenu(UIView *rootView) {
         glass.frame = target;
     }
 
-    // 与聊天气泡一致的极低底色透明度 + 轻模糊 + 强厚透镜边缘折射
     UIColor *plusTint = dark
         ? [UIColor colorWithWhite:0.10 alpha:0.14]
         : [UIColor colorWithWhite:1.0 alpha:0.18];
