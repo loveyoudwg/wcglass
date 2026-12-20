@@ -76,6 +76,7 @@ static const NSInteger kWCLNavGradTag        = 952728;
 static const NSInteger kWCLGlobalBgTag       = 952729;
 static const NSInteger kWCLMenuGlassTag      = 952730;
 static const NSInteger kWCLSearchGlassTag    = 952731;
+static const NSInteger kWCLPlusMenuGlassTag  = 952732;
 
 // Unique Associated Object Keys
 static char kWCLHiddenByUsKey;
@@ -126,6 +127,7 @@ static char kWCLSectionTagKey;
 static char kWCLOrigWallpaperFrameKey;
 static char kWCLBlockedBubbleKey;
 static char kWCLInputBusyKey;
+static char kWCLElasticHookedKey;
 
 #pragma mark - Color & Hex Helpers
 
@@ -704,9 +706,11 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
     CGFloat hy = H * 0.5;
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
-    CGFloat bevel = MIN(MIN(hx, hy) * 0.58, MAX(18.0, R * 0.95));
-    CGFloat maxShiftPx = 28.0 * qStrength;
-    CGFloat centerMag = 0.04 * qStrength;
+    // 参考 YanAndFish/liquid-glass (flatAreaScale=0.64, edgeHardness=0.5) 与 rdev/liquid-glass-react：
+    // 中心约 64% 保持光学平坦清透（不糊字），折射位移集中在厚透镜边缘环
+    CGFloat bevel = MIN(MIN(hx, hy) * 0.36, MAX(11.0, R * 0.58));
+    CGFloat maxShiftPx = 24.0 * qStrength;
+    CGFloat centerMag = 0.018 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
@@ -744,7 +748,7 @@ static id wcl_cachedRefractionMeshForSize(CGFloat strength, CGSize size, CGFloat
 
             if (distToEdge < bevel) {
                 CGFloat t = 1.0 - (distToEdge / MAX(bevel, 1.0));
-                CGFloat curve = pow(t, 1.45);
+                CGFloat curve = pow(t, 1.85);
                 CGFloat shift = curve * maxShiftPx;
                 su -= (nx * shift) / MAX(W, 1.0);
                 sv -= (ny * shift) / MAX(H, 1.0);
@@ -989,6 +993,10 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 @property (nonatomic, strong) CAGradientLayer *bottomShadeLayer;
 @property (nonatomic, strong) CAShapeLayer *cornerGlossLayer;
 @property (nonatomic, strong) CAGradientLayer *directionalGlossLayer;
+@property (nonatomic, strong) CAGradientLayer *rimHighlightLayer;
+@property (nonatomic, strong) CAShapeLayer *rimHighlightMask;
+@property (nonatomic, strong) CAGradientLayer *chromaticRimLayer;
+@property (nonatomic, strong) CAShapeLayer *chromaticRimMask;
 @property (nonatomic, assign) BOOL lensClearCenterMode;
 @property (nonatomic, assign) CGFloat highlightShift;
 
@@ -1117,6 +1125,33 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         _directionalGlossLayer.hidden = YES;
         [_clipLayer addSublayer:_directionalGlossLayer];
 
+        // 参考 YanAndFish/liquid-glass (edgeHighlightAngle = 135°): 左上-右下对角厚透镜高光边
+        _rimHighlightLayer = [CAGradientLayer layer];
+        _rimHighlightLayer.startPoint = CGPointMake(0.0, 0.0);
+        _rimHighlightLayer.endPoint = CGPointMake(1.0, 1.0);
+        _rimHighlightLayer.locations = @[@0.0, @0.26, @0.50, @0.74, @1.0];
+        _rimHighlightLayer.contentsScale = screenScale;
+        _rimHighlightMask = [CAShapeLayer layer];
+        _rimHighlightMask.fillColor = [UIColor clearColor].CGColor;
+        _rimHighlightMask.strokeColor = [UIColor whiteColor].CGColor;
+        _rimHighlightMask.contentsScale = screenScale;
+        _rimHighlightLayer.mask = _rimHighlightMask;
+        [_clipLayer addSublayer:_rimHighlightLayer];
+
+        // 参考 rdev/liquid-glass-react (aberrationIntensity=2) & YanAndFish (edgeAberrationIntensity=1.7):
+        // 极细边缘棱镜色散环（冷青-柔紫微折射，绝不污染中心清透度）
+        _chromaticRimLayer = [CAGradientLayer layer];
+        _chromaticRimLayer.startPoint = CGPointMake(1.0, 0.0);
+        _chromaticRimLayer.endPoint = CGPointMake(0.0, 1.0);
+        _chromaticRimLayer.locations = @[@0.0, @0.32, @0.50, @0.68, @1.0];
+        _chromaticRimLayer.contentsScale = screenScale;
+        _chromaticRimMask = [CAShapeLayer layer];
+        _chromaticRimMask.fillColor = [UIColor clearColor].CGColor;
+        _chromaticRimMask.strokeColor = [UIColor whiteColor].CGColor;
+        _chromaticRimMask.contentsScale = screenScale;
+        _chromaticRimLayer.mask = _chromaticRimMask;
+        [_clipLayer addSublayer:_chromaticRimLayer];
+
         [self refreshOpticalLayers];
     }
     return self;
@@ -1206,17 +1241,39 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.cornerGlossLayer.shadowOpacity = (float)MIN(1.0, (dark ? 0.55 : 0.95) * r);
     self.cornerGlossLayer.shadowRadius = 3.0;
 
+    // 基础极细玻璃轮廓
     if (self.lensClearCenterMode) {
         self.clipLayer.borderColor = dark
-            ? [UIColor colorWithWhite:1.0 alpha:0.44].CGColor
-            : [UIColor colorWithWhite:1.0 alpha:0.85].CGColor;
-        self.clipLayer.borderWidth = 2.0 / scale;
+            ? [UIColor colorWithWhite:1.0 alpha:0.28].CGColor
+            : [UIColor colorWithWhite:1.0 alpha:0.65].CGColor;
+        self.clipLayer.borderWidth = 1.2 / scale;
     } else {
         self.clipLayer.borderColor = dark
-            ? [UIColor colorWithWhite:1.0 alpha:0.24].CGColor
-            : [UIColor colorWithWhite:0.72 alpha:0.55].CGColor;
-        self.clipLayer.borderWidth = 1.5 / scale;
+            ? [UIColor colorWithWhite:1.0 alpha:0.16].CGColor
+            : [UIColor colorWithWhite:0.78 alpha:0.42].CGColor;
+        self.clipLayer.borderWidth = 1.0 / scale;
     }
+
+    // 135° 对角边缘高光（左上与右下角最亮，中段通透）
+    CGFloat rimPeak = (dark ? 0.68 : 0.94) * (self.lensClearCenterMode ? 1.0 : (0.72 + 0.28 * r));
+    CGFloat rimMid  = (dark ? 0.12 : 0.22) * r;
+    self.rimHighlightLayer.colors = @[
+        (id)[UIColor colorWithWhite:1.0 alpha:rimPeak].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:rimMid].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:rimMid * 0.35].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:rimMid * 1.15].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:rimPeak * 0.82].CGColor
+    ];
+
+    // 极细棱镜边缘色散（冷青 -> 透明 -> 柔紫）
+    CGFloat abAlpha = (dark ? 0.22 : 0.26) * (0.55 + 0.45 * r);
+    self.chromaticRimLayer.colors = @[
+        (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:abAlpha].CGColor,
+        (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:0.0].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+        (id)[UIColor colorWithRed:0.84 green:0.64 blue:1.00 alpha:0.0].CGColor,
+        (id)[UIColor colorWithRed:0.84 green:0.64 blue:1.00 alpha:abAlpha * 0.90].CGColor
+    ];
 
     if (self.enableShadow && self.segmentMode == WCLBubbleSegmentSingle) {
         self.layer.shadowOpacity = dark ? 0.28f : 0.10f;
@@ -1251,7 +1308,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                     [filters addObject:blurFilter];
                 } @catch (NSException *e) {}
             }
-            id cmFilter = wcl_buildSaturationColorMatrixFilter(dark ? 1.30f : 1.50f);
+            id cmFilter = wcl_buildSaturationColorMatrixFilter(dark ? 1.38f : 1.44f);
             if (cmFilter) {
                 [filters addObject:cmFilter];
             }
@@ -1429,6 +1486,30 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                               clockwise:YES];
         }
         self.cornerGlossLayer.path = glossPath.CGPath;
+
+        // 135° 厚透镜边缘高光环 + 棱镜色散内环
+        CGRect rimBounds = self.clipLayer.bounds;
+        self.rimHighlightLayer.frame = rimBounds;
+        self.rimHighlightMask.frame = rimBounds;
+        self.chromaticRimLayer.frame = rimBounds;
+        self.chromaticRimMask.frame = rimBounds;
+        CGFloat rimR = (corners == 0) ? 0.0 : radius;
+        if (CGRectGetWidth(rimBounds) > 4.0 && CGRectGetHeight(rimBounds) > 4.0) {
+            CGFloat rimLineW = self.lensClearCenterMode ? 1.5 : 1.15;
+            UIBezierPath *rimPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rimBounds, rimLineW * 0.5, rimLineW * 0.5)
+                                                               cornerRadius:MAX(0.0, rimR - rimLineW * 0.5)];
+            self.rimHighlightMask.lineWidth = rimLineW;
+            self.rimHighlightMask.path = rimPath.CGPath;
+
+            CGFloat abInset = rimLineW + 0.6;
+            UIBezierPath *abPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rimBounds, abInset, abInset)
+                                                              cornerRadius:MAX(0.0, rimR - abInset)];
+            self.chromaticRimMask.lineWidth = 0.85;
+            self.chromaticRimMask.path = abPath.CGPath;
+        } else {
+            self.rimHighlightMask.path = nil;
+            self.chromaticRimMask.path = nil;
+        }
 
         if (self.enableShadow && !isSplit && radius > 0.0) {
             self.layer.shadowColor = [UIColor blackColor].CGColor;
@@ -2088,6 +2169,8 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
 + (instancetype)shared;
 - (void)handleTabLongPress:(UILongPressGestureRecognizer *)g;
 - (void)handleTabPan:(UIPanGestureRecognizer *)g;
+- (void)handleElasticTouchDown:(UIControl *)sender;
+- (void)handleElasticTouchUp:(UIControl *)sender;
 @end
 
 static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
@@ -2160,6 +2243,31 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
             }
         }
     }
+}
+
+// 参考 rdev/liquid-glass-react (elasticity = 0.15)：按钮按压液态弹性形变与回弹
+- (void)handleElasticTouchDown:(UIControl *)sender {
+    if (![sender isKindOfClass:[UIView class]]) return;
+    [UIView animateWithDuration:0.14
+                          delay:0
+         usingSpringWithDamping:0.65
+          initialSpringVelocity:0.6
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        sender.transform = CGAffineTransformMakeScale(1.11, 0.94);
+    } completion:nil];
+}
+
+- (void)handleElasticTouchUp:(UIControl *)sender {
+    if (![sender isKindOfClass:[UIView class]]) return;
+    [UIView animateWithDuration:0.38
+                          delay:0
+         usingSpringWithDamping:0.48
+          initialSpringVelocity:0.85
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        sender.transform = CGAffineTransformIdentity;
+    } completion:nil];
 }
 @end
 
@@ -4007,6 +4115,15 @@ static void wcl_clearInputBgRecursive(UIView *container, UIView *rootBar, int de
     }
 }
 
+static void wcl_attachElasticFeedback(UIView *v) {
+    if (![v isKindOfClass:[UIControl class]]) return;
+    if (objc_getAssociatedObject(v, &kWCLElasticHookedKey)) return;
+    objc_setAssociatedObject(v, &kWCLElasticHookedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIControl *ctrl = (UIControl *)v;
+    [ctrl addTarget:[WCLActionHelper shared] action:@selector(handleElasticTouchDown:) forControlEvents:UIControlEventTouchDown];
+    [ctrl addTarget:[WCLActionHelper shared] action:@selector(handleElasticTouchUp:) forControlEvents:(UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel)];
+}
+
 static void wcl_decorateCompactButton(UIView *btnView, BOOL enabled) {
     WCLLiquidCapsuleView *glass = (WCLLiquidCapsuleView *)[btnView viewWithTag:kWCLChatBtnTag];
     CGRect b = btnView.bounds;
@@ -4021,8 +4138,11 @@ static void wcl_decorateCompactButton(UIView *btnView, BOOL enabled) {
         return;
     }
 
+    // 清除按钮自带底色，并挂载 rdev 液态按压弹性反馈
+    wcl_setBgClearedByUs(btnView, YES);
+    wcl_attachElasticFeedback(btnView);
+
     if (isVoicePill) {
-        wcl_setBgClearedByUs(btnView, YES);
         for (UIView *sub in btnView.subviews) {
             if (sub.tag == kWCLChatBtnTag) continue;
             if ([sub isKindOfClass:[UIImageView class]] && CGRectGetWidth(sub.frame) >= b.size.width * 0.7) {
@@ -4042,8 +4162,28 @@ static void wcl_decorateCompactButton(UIView *btnView, BOOL enabled) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    [glass syncWithGlobalParams:wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, wcl_chromeGlassAlpha())];
-    CGRect target = isCircle ? CGRectInset(b, -1.0, -1.0) : CGRectInset(b, -2.0, -1.0);
+    // 参考 YanAndFish & rdev：输入框左右按钮采用正圆厚透镜 + 135° 高光 + 极细边缘色散 + 轻模糊
+    BOOL dark = (btnView.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    UIColor *btnTint = dark
+        ? [UIColor colorWithWhite:1.0 alpha:0.12]
+        : [UIColor colorWithWhite:1.0 alpha:0.26];
+    [glass syncWithGlobalParams:btnTint];
+    glass.refractionNorm = 0.84;
+    glass.blurRadius = 1.6;
+    glass.meshEnabled = YES;
+    [glass applyBackdropEffectsIfNeeded];
+
+    CGRect target;
+    if (isCircle) {
+        CGFloat side = MAX(36.0, MIN(42.0, MAX(b.size.width, b.size.height) + 2.0));
+        target = CGRectMake(round(CGRectGetMidX(b) - side * 0.5),
+                            round(CGRectGetMidY(b) - side * 0.5),
+                            side, side);
+        glass.maxCornerRadius = side * 0.5;
+    } else {
+        target = CGRectInset(b, -2.0, -1.0);
+        glass.maxCornerRadius = CGRectGetHeight(target) * 0.5;
+    }
     if (!CGRectEqualToRect(glass.frame, target)) {
         glass.frame = target;
         [glass setNeedsLayout];
@@ -4298,6 +4438,9 @@ static void (*orig_hongbaoLayoutContent)(id, SEL) = NULL;
 static void (*orig_hongbaoC2CLayoutContent)(id, SEL) = NULL;
 static void (*orig_menuLayoutSubviews)(id, SEL) = NULL;
 static void (*orig_ctxMenuLayoutSubviews)(id, SEL) = NULL;
+static void (*orig_plusMenuFloatLayout)(id, SEL) = NULL;
+static void (*orig_rightTopMenuLayout)(id, SEL) = NULL;
+static void (*orig_mmRightTopMenuLayout)(id, SEL) = NULL;
 
 static void wcl_collectLabels(UIView *v, int depth, NSMutableString *outText) {
     if (!v || depth > 4 || outText.length > 240) return;
@@ -4827,7 +4970,11 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
         ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, gPrefs.bubbleBgAlpha)
         : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
     [glass syncWithGlobalParams:tint];
+    glass.refractionNorm = MAX(0.72, wcl_normalizedRefraction());
+    glass.blurRadius = MAX(1.2, MIN(4.0, gPrefs.blurRadius));
+    glass.meshEnabled = YES;
     glass.maxCornerRadius = isPay ? 22.0 : 20.0;
+    [glass applyBackdropEffectsIfNeeded];
 // 自动检测微信长文字/长网址拆分的上/中/下分段（优先读取 SubViewModel，其次按贴边几何判断）
     WCLBubbleSegment segMode = WCLBubbleSegmentSingle;
     if (!isPay) {
@@ -4941,15 +5088,195 @@ static void wcl_decorateContextMenu(UIView *menuView) {
         glass = [[WCLLiquidCapsuleView alloc] initWithFrame:menuView.bounds];
         glass.tag = kWCLMenuGlassTag;
         glass.capsuleMode = NO;
-        glass.maxCornerRadius = 16.0;
+        glass.maxCornerRadius = 18.0;
         glass.enableShadow = YES;
         [menuView insertSubview:glass atIndex:0];
     }
     glass.hidden = NO;
     glass.frame = menuView.bounds;
-    [glass syncWithGlobalParams:wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, wcl_chromeGlassAlpha())];
+    BOOL dark = (menuView.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    UIColor *menuTint = dark
+        ? [UIColor colorWithWhite:0.12 alpha:0.32]
+        : [UIColor colorWithWhite:1.0 alpha:0.42];
+    [glass syncWithGlobalParams:menuTint];
+    glass.refractionNorm = 0.80;
+    glass.blurRadius = 3.2;
+    glass.meshEnabled = YES;
+    [glass applyBackdropEffectsIfNeeded];
     [glass setNeedsLayout];
     if (menuView.subviews.firstObject != glass) [menuView sendSubviewToBack:glass];
+}
+
+// 主页右上角「+」号菜单液态玻璃化（参考 YanAndFish 厚透镜 + rdev 弹性触控 + 浅深色自适应文字图标）
+static void wcl_stylePlusMenuItemsRecursive(UIView *v, UIColor *fgColor, BOOL apply, int depth) {
+    if (!v || depth > 5) return;
+    if (v.tag == kWCLPlusMenuGlassTag) return;
+
+    if ([v isKindOfClass:[UIControl class]]) {
+        wcl_setBgClearedByUs(v, apply);
+        if (apply) wcl_attachElasticFeedback(v);
+    }
+    if ([v isKindOfClass:[UILabel class]]) {
+        wcl_trySetTextColorOnObject(v, fgColor, !apply);
+        return;
+    }
+    if ([v isKindOfClass:[UIImageView class]]) {
+        UIImageView *iv = (UIImageView *)v;
+        CGFloat w = CGRectGetWidth(iv.bounds), h = CGRectGetHeight(iv.bounds);
+        // 仅对菜单内小图标应用浅深色自适应着色，大背景图由外层隐藏
+        if (w >= 12.0 && w <= 38.0 && h >= 12.0 && h <= 38.0 && iv.image) {
+            if (apply) {
+                if (iv.image.renderingMode != UIImageRenderingModeAlwaysTemplate) {
+                    iv.image = [iv.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+                }
+                iv.tintColor = fgColor;
+            }
+        }
+        return;
+    }
+    // 细分割线柔化为玻璃半透明细线
+    CGFloat w = CGRectGetWidth(v.bounds), h = CGRectGetHeight(v.bounds);
+    if (w >= 60.0 && h > 0.0 && h <= 1.5 && v.subviews.count == 0) {
+        if (apply) {
+            BOOL dark = (v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+            v.backgroundColor = dark
+                ? [UIColor colorWithWhite:1.0 alpha:0.14]
+                : [UIColor colorWithWhite:0.0 alpha:0.08];
+        }
+        return;
+    }
+    for (UIView *sub in v.subviews) {
+        wcl_stylePlusMenuItemsRecursive(sub, fgColor, apply, depth + 1);
+    }
+}
+
+static UIView *wcl_findPlusMenuCardView(UIView *rootView) {
+    if (!rootView) return nil;
+    static const char *const kCardIvars[] = { "m_viewContent", "m_contentView", "m_menuView", "m_bgView", "m_tableView" };
+    for (size_t i = 0; i < sizeof(kCardIvars) / sizeof(kCardIvars[0]); i++) {
+        id obj = wcl_safeObjectIvar(rootView, kCardIvars[i]);
+        if ([obj isKindOfClass:[UIView class]]) {
+            UIView *v = (UIView *)obj;
+            CGFloat w = CGRectGetWidth(v.frame), h = CGRectGetHeight(v.frame);
+            if (w >= 100.0 && w <= 280.0 && h >= 80.0 && h <= 460.0) return v;
+        }
+    }
+    CGFloat rw = CGRectGetWidth(rootView.bounds), rh = CGRectGetHeight(rootView.bounds);
+    if (rw >= 100.0 && rw <= 280.0 && rh >= 80.0 && rh <= 460.0) {
+        return rootView;
+    }
+    UIView *best = nil;
+    CGFloat bestArea = 0;
+    for (UIView *sub in rootView.subviews) {
+        if (sub.hidden || sub.tag == kWCLPlusMenuGlassTag) continue;
+        CGFloat w = CGRectGetWidth(sub.frame), h = CGRectGetHeight(sub.frame);
+        if (w >= 100.0 && w <= 280.0 && h >= 80.0 && h <= 460.0 && CGRectGetMaxX(sub.frame) >= rw * 0.50) {
+            if (w * h > bestArea) {
+                bestArea = w * h;
+                best = sub;
+            }
+        }
+    }
+    return best;
+}
+
+static void wcl_decoratePlusMenu(UIView *rootView) {
+    if (!rootView || CGRectIsEmpty(rootView.bounds)) return;
+    UIView *card = wcl_findPlusMenuCardView(rootView);
+    if (!card || CGRectIsEmpty(card.bounds)) return;
+
+    WCLLiquidCapsuleView *glass = (WCLLiquidCapsuleView *)[card viewWithTag:kWCLPlusMenuGlassTag];
+    BOOL on = (gPrefs.masterEnabled && gPrefs.menuGlassEnabled);
+    BOOL dark = (card.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    UIColor *fgColor = dark
+        ? [UIColor colorWithWhite:0.96 alpha:1.0]
+        : [UIColor colorWithWhite:0.10 alpha:1.0];
+
+    if (!on) {
+        if (glass) glass.hidden = YES;
+        wcl_setBgClearedByUs(card, NO);
+        wcl_restoreClipsToBoundsByUs(card);
+        wcl_stylePlusMenuItemsRecursive(card, fgColor, NO, 0);
+        return;
+    }
+
+    wcl_setBgClearedByUs(card, YES);
+    wcl_setClipsToBoundsByUs(card, NO);
+    wcl_clearLayersInView(card, CGRectGetWidth(card.bounds), CGRectGetHeight(card.bounds), NO, YES);
+
+    // 隐藏原有不透明深色菜单背景图及顶部小三角箭头
+    CGFloat cardW = CGRectGetWidth(card.bounds);
+    CGFloat cardH = CGRectGetHeight(card.bounds);
+    for (UIView *sub in card.subviews) {
+        if (sub.tag == kWCLPlusMenuGlassTag) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        BOOL isBigBgImg = ([sub isKindOfClass:[UIImageView class]] &&
+                           CGRectGetWidth(sub.frame) >= cardW * 0.70 &&
+                           CGRectGetHeight(sub.frame) >= cardH * 0.65);
+        BOOL isArrow = ([sub isKindOfClass:[UIImageView class]] &&
+                        CGRectGetMinY(sub.frame) < 12.0 &&
+                        CGRectGetHeight(sub.frame) <= 18.0 &&
+                        CGRectGetWidth(sub.frame) <= 32.0);
+        BOOL isBgNamed = ([cls containsString:@"Background"] || [cls containsString:@"BgView"] ||
+                          [cls containsString:@"VisualEffect"] || [sub isKindOfClass:[UIVisualEffectView class]]);
+        if (isBigBgImg || isArrow || (isBgNamed && !wcl_containsInteractiveOrInput(sub))) {
+            wcl_setViewHiddenByUs(sub, YES);
+        } else if ([sub isKindOfClass:[UITableView class]]) {
+            wcl_setBgClearedByUs(sub, YES);
+            wcl_setOpaqueByUs(sub, NO);
+        }
+    }
+
+    // 同步隐藏 rootView 上可能独立挂载的深色三角箭头
+    if (card != rootView) {
+        for (UIView *sub in rootView.subviews) {
+            if (sub == card || sub.tag == kWCLPlusMenuGlassTag) continue;
+            if ([sub isKindOfClass:[UIImageView class]] &&
+                CGRectGetHeight(sub.frame) <= 22.0 && CGRectGetWidth(sub.frame) <= 36.0) {
+                wcl_setViewHiddenByUs(sub, YES);
+            }
+        }
+    }
+
+    if (!glass) {
+        glass = [[WCLLiquidCapsuleView alloc] initWithFrame:card.bounds];
+        glass.tag = kWCLPlusMenuGlassTag;
+        glass.capsuleMode = NO;
+        glass.maxCornerRadius = 18.0;
+        glass.enableShadow = YES;
+        [card insertSubview:glass atIndex:0];
+    }
+    glass.hidden = NO;
+    CGRect target = card.bounds;
+    if (!CGRectEqualToRect(glass.frame, target)) {
+        glass.frame = target;
+    }
+
+    UIColor *plusTint = dark
+        ? [UIColor colorWithWhite:0.12 alpha:0.34]
+        : [UIColor colorWithWhite:1.0 alpha:0.54];
+    [glass syncWithGlobalParams:plusTint];
+    glass.refractionNorm = 0.82;
+    glass.blurRadius = 3.5;
+    glass.meshEnabled = YES;
+    [glass applyBackdropEffectsIfNeeded];
+    [glass setNeedsLayout];
+    if (card.subviews.firstObject != glass) [card sendSubviewToBack:glass];
+
+    wcl_stylePlusMenuItemsRecursive(card, fgColor, YES, 0);
+}
+
+static void wcl_plusMenuFloatLayout(UIView *self, SEL _cmd) {
+    if (orig_plusMenuFloatLayout) orig_plusMenuFloatLayout(self, _cmd);
+    wcl_decoratePlusMenu(self);
+}
+static void wcl_rightTopMenuLayout(UIView *self, SEL _cmd) {
+    if (orig_rightTopMenuLayout) orig_rightTopMenuLayout(self, _cmd);
+    wcl_decoratePlusMenu(self);
+}
+static void wcl_mmRightTopMenuLayout(UIView *self, SEL _cmd) {
+    if (orig_mmRightTopMenuLayout) orig_mmRightTopMenuLayout(self, _cmd);
+    wcl_decoratePlusMenu(self);
 }
 
 static void wcl_msgLayoutSubviews(UIView *self, SEL _cmd) {
@@ -5259,6 +5586,18 @@ static void wcl_initHooks(void) {
         Class ctxPlatterCls = NSClassFromString(@"_UIContextMenuPlatterView");
         if (ctxPlatterCls) {
             wcl_hookVoidNoArgMethod("_UIContextMenuPlatterView", @selector(layoutSubviews), (IMP)wcl_ctxMenuLayoutSubviews, (IMP *)&orig_ctxMenuLayoutSubviews);
+        }
+        Class plusFloatCls = NSClassFromString(@"MainFrameActionFloatView");
+        if (plusFloatCls) {
+            wcl_hookVoidNoArgMethod("MainFrameActionFloatView", @selector(layoutSubviews), (IMP)wcl_plusMenuFloatLayout, (IMP *)&orig_plusMenuFloatLayout);
+        }
+        Class rightTopMenuCls = NSClassFromString(@"RightTopMenuView");
+        if (rightTopMenuCls) {
+            wcl_hookVoidNoArgMethod("RightTopMenuView", @selector(layoutSubviews), (IMP)wcl_rightTopMenuLayout, (IMP *)&orig_rightTopMenuLayout);
+        }
+        Class mmRightTopMenuCls = NSClassFromString(@"MMMainFrameRightTopMenu");
+        if (mmRightTopMenuCls) {
+            wcl_hookVoidNoArgMethod("MMMainFrameRightTopMenu", @selector(layoutSubviews), (IMP)wcl_mmRightTopMenuLayout, (IMP *)&orig_mmRightTopMenuLayout);
         }
 
         // 6. 微信原生设置页入口
