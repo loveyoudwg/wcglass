@@ -1127,7 +1127,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     CGFloat clamped = MAX(-1.0, MIN(1.0, shift));
     _highlightShift = clamped;
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    CGFloat peakAlpha = (dark ? 0.28 : 0.48) * (0.45 + 0.55 * fabs(clamped));
+    CGFloat peakAlpha = (dark ? 0.38 : 0.62) * (0.40 + 0.60 * fabs(clamped));
     CGFloat center = 0.5 + clamped * 0.32;
     CGFloat lo = MAX(0.02, center - 0.24);
     CGFloat hi = MIN(0.98, center + 0.24);
@@ -2017,7 +2017,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 @end
 
-#pragma mark - 1. 微信主页底栏 (双层取样 + 窄边清透镜片 + 横拖宽扁形变 + 过冲弹回)
+#pragma mark - 1. 微信主页底栏 (双层取样 + 窄边清透镜片 + 液滴拉伸形变 + 到达融合回弹)
 
 static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutableArray<UIView *> *outSysButtonsToHide);
 static BOOL wcd_isWeChatMainTabBar(UITabBar *tabBar);
@@ -2032,14 +2032,30 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
 @property (nonatomic, assign) CGRect lastBounds;
 @property (nonatomic, assign) CGRect lastTargetBtnRect;
 
-// 拖拽物理状态
+// 统一帧级液滴物理状态 (60Hz/120Hz 帧率无关)
 @property (nonatomic, assign) BOOL isDragging;
-@property (nonatomic, assign) CGFloat dragTargetX;
-@property (nonatomic, assign) CGFloat dragCurrentX;
-@property (nonatomic, assign) CGFloat dragVelocityX;
-@property (nonatomic, assign) CGFloat dragHighlightShift;
-@property (nonatomic, strong) CADisplayLink *dragDisplayLink;
+@property (nonatomic, assign) BOOL isAnimatingTransition;
+@property (nonatomic, assign) CFTimeInterval lastTickTime;
+@property (nonatomic, strong) CADisplayLink *physicsLink;
 @property (nonatomic, weak) UITabBar *hostTabBar;
+
+// 位置弹簧状态
+@property (nonatomic, assign) CGFloat lensCenterX;
+@property (nonatomic, assign) CGFloat lensVelX;
+@property (nonatomic, assign) CGFloat targetCenterX;
+
+// 液滴宽高拉伸/融合回弹弹簧状态
+@property (nonatomic, assign) CGFloat stretchProgress;   // 正值=横向拉长宽扁，负值=到达瞬间竖向融合微弹
+@property (nonatomic, assign) CGFloat stretchVel;
+@property (nonatomic, assign) CGFloat dragTargetX;
+@property (nonatomic, assign) CGFloat dragGestureVelX;
+@property (nonatomic, assign) CGFloat dragHighlightShift;
+
+// 点击/切换液滴起跳阶段状态
+@property (nonatomic, assign) CFTimeInterval transitionElapsed;
+@property (nonatomic, assign) CGFloat transitionTotalDist;
+@property (nonatomic, assign) CGFloat transitionDir;
+@property (nonatomic, assign) BOOL transitionFusionTriggered;
 
 - (void)updateAppearance;
 - (void)moveIndicatorToButtonRect:(CGRect)btnRectInSelf index:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated;
@@ -2175,9 +2191,23 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
 - (void)willMoveToSuperview:(UIView *)newSuperview {
     [super willMoveToSuperview:newSuperview];
-    if (!newSuperview && self.dragDisplayLink) {
-        [self.dragDisplayLink invalidate];
-        self.dragDisplayLink = nil;
+    if (!newSuperview) {
+        [self wcd_stopPhysicsLink];
+    }
+}
+
+- (void)wcd_startPhysicsLink {
+    if (!self.physicsLink) {
+        self.lastTickTime = CACurrentMediaTime();
+        self.physicsLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(wcd_physicsTick:)];
+        [self.physicsLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    }
+}
+
+- (void)wcd_stopPhysicsLink {
+    if (self.physicsLink) {
+        [self.physicsLink invalidate];
+        self.physicsLink = nil;
     }
 }
 
@@ -2197,7 +2227,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.outerBorderLayer.path = borderPath.CGPath;
     self.outerBorderLayer.lineWidth = 1.0 / MAX([UIScreen mainScreen].scale, 2.0);
 
-    if (!self.isDragging && !CGRectIsEmpty(self.lastTargetBtnRect)) {
+    if (!self.isDragging && !self.isAnimatingTransition && !CGRectIsEmpty(self.lastTargetBtnRect)) {
         [self moveIndicatorToButtonRect:self.lastTargetBtnRect index:MAX(0, self.selectedIndex) count:self.itemCount animated:NO];
     }
 }
@@ -2206,6 +2236,47 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     CGFloat pad = 4.0;
     CGFloat slotW = (CGRectGetWidth(self.bounds) - pad * 2.0) / MAX(1, self.itemCount);
     return MIN(68.0, slotW);
+}
+
+- (CGFloat)wcd_basePillHeight {
+    CGFloat pad = 4.0;
+    return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
+}
+
+// 将当前物理状态 (lensCenterX, stretchProgress, dragHighlightShift) 同步渲染到镜片图层
+- (void)wcd_applyLensGeometryWithStretch:(CGFloat)stretch {
+    if (CGRectIsEmpty(self.bounds)) return;
+    CGFloat pad = 4.0;
+    CGFloat baseW = [self wcd_basePillWidth];
+    CGFloat baseH = [self wcd_basePillHeight];
+
+    // stretch > 0: 拉伸成宽扁液滴（宽度最多 +78%，高度最多压扁 -26%）
+    // stretch < 0: 到达融合微弹（宽度略收 -12%，高度略鼓 +8%）
+    CGFloat curW, curH;
+    if (stretch >= 0.0) {
+        CGFloat s = MIN(1.15, stretch);
+        curW = baseW * (1.0 + 0.68 * s);
+        curH = baseH * (1.0 - 0.24 * MIN(1.0, s));
+    } else {
+        CGFloat b = MAX(-0.40, stretch);
+        curW = baseW * (1.0 + 0.30 * b);
+        curH = baseH * (1.0 - 0.20 * b);
+    }
+
+    CGFloat innerMinX = pad;
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
+    curW = MIN(curW, innerMaxX - innerMinX);
+
+    CGFloat curX = self.lensCenterX - curW * 0.5;
+    if (curX < innerMinX) curX = innerMinX;
+    if (curX + curW > innerMaxX) curX = innerMaxX - curW;
+    CGFloat curY = (CGRectGetHeight(self.bounds) - curH) * 0.5;
+
+    self.selectionLens.transform = CGAffineTransformIdentity;
+    self.selectionLens.maxCornerRadius = curH * 0.5;
+    self.selectionLens.frame = CGRectMake(curX, curY, curW, curH);
+    [self.selectionLens setHighlightShift:self.dragHighlightShift];
+    [self.selectionLens layoutIfNeeded];
 }
 
 - (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
@@ -2220,9 +2291,9 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         CGFloat dist = fabs(CGRectGetMidX(r) - lensMidX);
         CGFloat raw = MAX(0.0, 1.0 - dist / (slotW * 0.72));
         CGFloat p = raw * raw * (3.0 - 2.0 * raw);
-        CGFloat scale = 1.0 + 0.16 * p;
+        CGFloat scale = 1.0 + 0.17 * p;
         btn.transform = CGAffineTransformMakeScale(scale, scale);
-        btn.alpha = 0.76 + 0.24 * p;
+        btn.alpha = 0.74 + 0.26 * p;
     }
 }
 
@@ -2246,6 +2317,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 - (void)beginDragAtX:(CGFloat)x inTabBar:(UITabBar *)tabBar {
     self.hostTabBar = tabBar;
     self.isDragging = YES;
+    self.isAnimatingTransition = NO;
     [self.selectionLens.layer removeAllAnimations];
     self.selectionLens.transform = CGAffineTransformIdentity;
 
@@ -2256,15 +2328,13 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     CGFloat clamped = MAX(minX, MIN(maxX, x));
 
     self.dragTargetX = clamped;
-    self.dragCurrentX = CGRectGetMidX(self.selectionLens.frame);
-    if (self.dragCurrentX < minX || self.dragCurrentX > maxX) self.dragCurrentX = clamped;
-    self.dragVelocityX = 0.0;
-    self.dragHighlightShift = 0.0;
+    CGFloat curMid = CGRectGetMidX(self.selectionLens.frame);
+    self.lensCenterX = (curMid >= minX && curMid <= maxX) ? curMid : clamped;
+    self.lensVelX = 0.0;
+    self.dragGestureVelX = 0.0;
+    self.lastTickTime = CACurrentMediaTime();
 
-    if (!self.dragDisplayLink) {
-        self.dragDisplayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(wcd_dragTick:)];
-        [self.dragDisplayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-    }
+    [self wcd_startPhysicsLink];
 }
 
 - (void)updateDragToX:(CGFloat)x velocityX:(CGFloat)vx {
@@ -2274,51 +2344,125 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     CGFloat minX = pad + baseW * 0.5;
     CGFloat maxX = CGRectGetWidth(self.bounds) - pad - baseW * 0.5;
     self.dragTargetX = MAX(minX, MIN(maxX, x));
-    // 平滑融合横向速度，停手时自然衰减
-    self.dragVelocityX = self.dragVelocityX * 0.55 + vx * 0.45;
+    self.dragGestureVelX = self.dragGestureVelX * 0.40 + vx * 0.60;
 }
 
-- (void)wcd_dragTick:(CADisplayLink *)link {
-    if (!self.isDragging) return;
+- (void)wcd_physicsTick:(CADisplayLink *)link {
+    CFTimeInterval now = CACurrentMediaTime();
+    CGFloat dt = (CGFloat)(now - self.lastTickTime);
+    self.lastTickTime = now;
+    if (dt <= 0.0001 || dt > 0.05) dt = 1.0 / 60.0;
 
-    // 停手时速度向 0 收敛，镜片留在指下并自然收窄
-    self.dragCurrentX += (self.dragTargetX - self.dragCurrentX) * 0.34;
-    self.dragVelocityX *= 0.80;
+    if (self.isDragging) {
+        // 1. 镜片中心弹性追随手指（帧率无关）
+        CGFloat prevX = self.lensCenterX;
+        CGFloat followAlpha = 1.0 - exp(-22.0 * dt);
+        self.lensCenterX += (self.dragTargetX - self.lensCenterX) * followAlpha;
+        CGFloat actualVel = (self.lensCenterX - prevX) / dt;
 
-    CGFloat speedNorm = MIN(1.0, fabs(self.dragVelocityX) / 850.0);
-    CGFloat dir = (fabs(self.dragVelocityX) > 15.0) ? ((self.dragVelocityX > 0) ? 1.0 : -1.0) : 0.0;
-    CGFloat targetShift = dir * speedNorm;
-    self.dragHighlightShift += (targetShift - self.dragHighlightShift) * 0.25;
+        // 手指停住时速度自然衰减，镜片留在指下并收窄
+        self.dragGestureVelX *= exp(-10.0 * dt);
+        CGFloat combinedVel = (fabs(self.dragGestureVelX) > fabs(actualVel)) ? self.dragGestureVelX : actualVel;
+        self.lensVelX = self.lensVelX * 0.50 + combinedVel * 0.50;
 
-    CGFloat pad = 4.0;
-    CGFloat baseH = MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
-    CGFloat baseW = [self wcd_basePillWidth];
+        // 2. 拉伸目标由“移动速度 + 手指拖拽拉扯距离”共同决定，来回滑动时明显拉长变扁
+        CGFloat speedFactor = MIN(1.0, fabs(self.lensVelX) / 420.0);
+        CGFloat pullLag = MIN(1.0, fabs(self.dragTargetX - self.lensCenterX) / 26.0);
+        CGFloat targetStretch = MIN(1.10, MAX(speedFactor, pullLag * 0.95) + speedFactor * 0.15);
 
-    // 越快越宽扁，停手收窄复原
-    CGFloat curW = baseW * (1.0 + 0.36 * speedNorm);
-    CGFloat curH = baseH * (1.0 - 0.14 * speedNorm);
-    CGFloat curX = self.dragCurrentX - curW * 0.5;
-    CGFloat curY = (CGRectGetHeight(self.bounds) - curH) * 0.5;
+        // 拉伸时快速响应，停手收窄时带微弹性回缩
+        CGFloat stretchSpringK = (targetStretch > self.stretchProgress) ? 260.0 : 180.0;
+        CGFloat stretchDamping = (targetStretch > self.stretchProgress) ? 22.0 : 18.0;
+        CGFloat stretchAcc = stretchSpringK * (targetStretch - self.stretchProgress) - stretchDamping * self.stretchVel;
+        self.stretchVel += stretchAcc * dt;
+        self.stretchProgress += self.stretchVel * dt;
 
-    CGFloat innerMinX = pad;
-    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
-    if (curX < innerMinX) curX = innerMinX;
-    if (curX + curW > innerMaxX) curX = innerMaxX - curW;
+        // 3. 亮光随拖动方向偏移，停手平滑回中
+        CGFloat dir = (fabs(self.lensVelX) > 12.0) ? ((self.lensVelX > 0) ? 1.0 : -1.0) : 0.0;
+        CGFloat targetShift = dir * MIN(1.0, fabs(self.lensVelX) / 360.0);
+        self.dragHighlightShift += (targetShift - self.dragHighlightShift) * (1.0 - exp(-16.0 * dt));
 
-    self.selectionLens.maxCornerRadius = curH * 0.5;
-    self.selectionLens.frame = CGRectMake(curX, curY, curW, curH);
-    [self.selectionLens setHighlightShift:self.dragHighlightShift];
-    [self.selectionLens setNeedsLayout];
+        [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
+        [self wcd_applyHoverScaleToButtonsAtLensX:CGRectGetMidX(self.selectionLens.frame)];
+        return;
+    }
 
-    [self wcd_applyHoverScaleToButtonsAtLensX:CGRectGetMidX(self.selectionLens.frame)];
+    if (self.isAnimatingTransition) {
+        self.transitionElapsed += dt;
+        CGFloat distToTarget = self.targetCenterX - self.lensCenterX;
+
+        // 阶段一 (前 0.075s)：先拉伸成小液滴，蓄力起跳
+        if (self.transitionElapsed < 0.075 && self.transitionTotalDist > 18.0) {
+            CGFloat t = self.transitionElapsed / 0.075;
+            CGFloat distScale = MIN(1.0, self.transitionTotalDist / 140.0);
+            CGFloat targetStretch = (0.72 + 0.35 * distScale) * sin(t * M_PI_2);
+            self.stretchProgress += (targetStretch - self.stretchProgress) * (1.0 - exp(-30.0 * dt));
+            // 蓄力同时轻微向目标方向探出
+            self.lensCenterX += self.transitionDir * (self.transitionTotalDist * 0.08) * (dt / 0.075);
+            self.dragHighlightShift += (self.transitionDir * 0.92 - self.dragHighlightShift) * (1.0 - exp(-24.0 * dt));
+            [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
+            return;
+        }
+
+        // 阶段二 & 三：液滴高速滑行 -> 稍微越过目标 -> 到达后融合回弹
+        // 欠阻尼弹簧驱动位置，自然产生“稍微越过再弹回”
+        CGFloat posK = 240.0;
+        CGFloat posDamp = 17.5;
+        CGFloat posAcc = posK * distToTarget - posDamp * self.lensVelX;
+        self.lensVelX += posAcc * dt;
+        self.lensCenterX += self.lensVelX * dt;
+
+        // 检测到达目标（或越过目标点瞬间），触发液滴“融合回弹”负向挤压冲量
+        if (!self.transitionFusionTriggered && fabs(self.targetCenterX - self.lensCenterX) < 14.0 && self.transitionElapsed > 0.11) {
+            self.transitionFusionTriggered = YES;
+            self.stretchVel = -5.8; // 负向速度让液滴在到达时收缩微鼓再弹回原状
+        }
+
+        CGFloat targetStretch;
+        if (!self.transitionFusionTriggered) {
+            // 滑行中保持液滴拉长形态（随速度动态变化）
+            CGFloat velFactor = MIN(1.05, fabs(self.lensVelX) / 480.0);
+            targetStretch = MAX(0.42, velFactor * 0.95);
+        } else {
+            // 到达后目标归 0，依靠负向 stretchVel 完成融合回弹
+            targetStretch = 0.0;
+        }
+
+        CGFloat sK = self.transitionFusionTriggered ? 210.0 : 190.0;
+        CGFloat sDamp = self.transitionFusionTriggered ? 13.5 : 18.0;
+        CGFloat sAcc = sK * (targetStretch - self.stretchProgress) - sDamp * self.stretchVel;
+        self.stretchVel += sAcc * dt;
+        self.stretchProgress += self.stretchVel * dt;
+
+        // 亮光在滑行期指向运动方向，到达后回中
+        CGFloat targetShift = self.transitionFusionTriggered
+            ? 0.0
+            : (self.transitionDir * MIN(1.0, fabs(self.lensVelX) / 400.0));
+        self.dragHighlightShift += (targetShift - self.dragHighlightShift) * (1.0 - exp(-14.0 * dt));
+
+        [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
+
+        // 稳定判定：位置、速度、形变均收敛则停止 DisplayLink 省电
+        BOOL posSettled = (fabs(self.targetCenterX - self.lensCenterX) < 0.35 && fabs(self.lensVelX) < 4.0);
+        BOOL shapeSettled = (fabs(self.stretchProgress) < 0.008 && fabs(self.stretchVel) < 0.08);
+        if ((posSettled && shapeSettled && self.transitionElapsed > 0.25) || self.transitionElapsed > 1.1) {
+            self.isAnimatingTransition = NO;
+            self.lensCenterX = self.targetCenterX;
+            self.lensVelX = 0.0;
+            self.stretchProgress = 0.0;
+            self.stretchVel = 0.0;
+            self.dragHighlightShift = 0.0;
+            [self wcd_applyLensGeometryWithStretch:0.0];
+            [self wcd_stopPhysicsLink];
+        }
+        return;
+    }
+
+    [self wcd_stopPhysicsLink];
 }
 
 - (NSInteger)endDragAndSnapInTabBar:(UITabBar *)tabBar {
     self.isDragging = NO;
-    if (self.dragDisplayLink) {
-        [self.dragDisplayLink invalidate];
-        self.dragDisplayLink = nil;
-    }
 
     NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
     NSInteger count = buttons.count > 0 ? (NSInteger)buttons.count : MAX(1, self.itemCount);
@@ -2345,45 +2489,47 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
     [self wcd_resetButtonsTransformAnimated:YES];
 
-    // 松手吸向最近一项，低阻尼弹簧实现“稍微越过再弹回”
     CGFloat pad = 4.0;
     CGFloat innerMinX = pad;
     CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
-    CGFloat pillH = MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
     CGFloat pillW = [self wcd_basePillWidth];
-    CGFloat pillX = !CGRectIsEmpty(nearestRect)
-        ? (CGRectGetMidX(nearestRect) - pillW * 0.5)
-        : (innerMinX + nearestIdx * ((innerMaxX - innerMinX) / count) + (((innerMaxX - innerMinX) / count) - pillW) * 0.5);
-    if (pillX < innerMinX) pillX = innerMinX;
-    if (pillX + pillW > innerMaxX) pillX = innerMaxX - pillW;
+    CGFloat targetCenterX = !CGRectIsEmpty(nearestRect)
+        ? CGRectGetMidX(nearestRect)
+        : (innerMinX + (nearestIdx + 0.5) * ((innerMaxX - innerMinX) / count));
+    targetCenterX = MAX(innerMinX + pillW * 0.5, MIN(innerMaxX - pillW * 0.5, targetCenterX));
 
-    CGRect targetFrame = CGRectMake(pillX, pad, pillW, pillH);
     self.selectedIndex = nearestIdx;
     self.itemCount = count;
     self.lastTargetBtnRect = nearestRect;
 
-    [UIView animateWithDuration:0.46
-                          delay:0
-         usingSpringWithDamping:0.56
-          initialSpringVelocity:0.95
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                     animations:^{
-        self.selectionLens.transform = CGAffineTransformIdentity;
-        self.selectionLens.maxCornerRadius = pillH * 0.5;
-        self.selectionLens.frame = targetFrame;
-        [self.selectionLens setHighlightShift:0.0];
-        [self.selectionLens setNeedsLayout];
-    } completion:nil];
+    // 衔接松手时的当前位置与速度，进入融合回弹动画（稍微越过再弹回）
+    self.targetCenterX = targetCenterX;
+    self.transitionTotalDist = fabs(targetCenterX - self.lensCenterX);
+    self.transitionDir = (targetCenterX >= self.lensCenterX) ? 1.0 : -1.0;
+    self.transitionElapsed = 0.08; // 跳过起跳前摇，直接滑行吸附并融合回弹
+    self.transitionFusionTriggered = (self.transitionTotalDist < 12.0);
+    if (self.transitionFusionTriggered) {
+        self.stretchVel = -4.2;
+    } else if (fabs(self.lensVelX) < 180.0) {
+        self.lensVelX = self.transitionDir * 240.0;
+    }
+    self.isAnimatingTransition = YES;
+    self.lastTickTime = CACurrentMediaTime();
+    [self wcd_startPhysicsLink];
 
     return nearestIdx;
 }
 
-// 点击切换：拉长宽扁滑过去，稍微越过再弹回
+// 点击切换：先拉伸成小液滴 -> 滑行到位 -> 稍微越过并融合回弹
 - (void)moveIndicatorToButtonRect:(CGRect)btnRectInSelf index:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated {
     if (self.isDragging || count <= 0 || CGRectIsEmpty(self.bounds)) return;
     if (index < 0 || index >= count) index = 0;
 
     BOOL indexChanged = (self.selectedIndex != -1 && self.selectedIndex != index);
+    if (!animated && self.isAnimatingTransition && !indexChanged) {
+        return;
+    }
+
     self.selectedIndex = index;
     self.itemCount = count;
     self.lastTargetBtnRect = btnRectInSelf;
@@ -2391,55 +2537,40 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     CGFloat pad = 4.0;
     CGFloat innerMinX = pad;
     CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
-    CGFloat pillH = MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
     CGFloat slotW = (innerMaxX - innerMinX) / (CGFloat)count;
-    CGFloat pillW = MIN(68.0, slotW);
+    CGFloat pillW = [self wcd_basePillWidth];
 
-    CGFloat pillX;
+    CGFloat targetCenterX;
     if (!CGRectIsEmpty(btnRectInSelf)) {
-        pillX = CGRectGetMidX(btnRectInSelf) - pillW * 0.5;
+        targetCenterX = CGRectGetMidX(btnRectInSelf);
     } else {
-        pillX = innerMinX + index * slotW + (slotW - pillW) * 0.5;
+        targetCenterX = innerMinX + (index + 0.5) * slotW;
     }
-
-    if (pillX < innerMinX) pillX = innerMinX;
-    if (pillX + pillW > innerMaxX) pillX = innerMaxX - pillW;
-
-    CGRect targetFrame = CGRectMake(pillX, pad, pillW, pillH);
-
-    if (!animated && CGRectEqualToRect(self.selectionLens.frame, targetFrame)) {
-        return;
-    }
-
-    self.selectionLens.maxCornerRadius = pillH * 0.5;
+    targetCenterX = MAX(innerMinX + pillW * 0.5, MIN(innerMaxX - pillW * 0.5, targetCenterX));
 
     if (animated && indexChanged) {
-        CGFloat dir = (CGRectGetMidX(targetFrame) >= CGRectGetMidX(self.selectionLens.frame)) ? 1.0 : -1.0;
-        [self.selectionLens setHighlightShift:dir * 0.85];
-
-        [UIView animateWithDuration:0.11
-                              delay:0
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                         animations:^{
-            self.selectionLens.transform = CGAffineTransformMakeScale(1.24, 0.86);
-        } completion:nil];
-
-        [UIView animateWithDuration:0.46
-                              delay:0.03
-             usingSpringWithDamping:0.58
-              initialSpringVelocity:0.90
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                         animations:^{
-            self.selectionLens.transform = CGAffineTransformIdentity;
-            self.selectionLens.frame = targetFrame;
-            [self.selectionLens setHighlightShift:0.0];
-            [self.selectionLens setNeedsLayout];
-        } completion:nil];
+        CGFloat startX = CGRectIsEmpty(self.selectionLens.frame) ? targetCenterX : CGRectGetMidX(self.selectionLens.frame);
+        self.lensCenterX = startX;
+        self.targetCenterX = targetCenterX;
+        self.transitionTotalDist = fabs(targetCenterX - startX);
+        self.transitionDir = (targetCenterX >= startX) ? 1.0 : -1.0;
+        self.transitionElapsed = 0.0;
+        self.transitionFusionTriggered = NO;
+        self.lensVelX = self.transitionDir * MIN(420.0, 160.0 + self.transitionTotalDist * 1.4);
+        self.stretchVel = 5.2; // 初始正向拉伸冲量，瞬间拉成小液滴
+        self.isAnimatingTransition = YES;
+        self.lastTickTime = CACurrentMediaTime();
+        [self wcd_startPhysicsLink];
     } else {
-        self.selectionLens.transform = CGAffineTransformIdentity;
-        self.selectionLens.frame = targetFrame;
-        [self.selectionLens setHighlightShift:0.0];
-        [self.selectionLens setNeedsLayout];
+        self.isAnimatingTransition = NO;
+        [self wcd_stopPhysicsLink];
+        self.lensCenterX = targetCenterX;
+        self.targetCenterX = targetCenterX;
+        self.lensVelX = 0.0;
+        self.stretchProgress = 0.0;
+        self.stretchVel = 0.0;
+        self.dragHighlightShift = 0.0;
+        [self wcd_applyLensGeometryWithStretch:0.0];
     }
 }
 
@@ -2639,7 +2770,7 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
         [self sendSubviewToBack:floatingView];
     }
 
-    if (!floatingView.isDragging) {
+    if (!floatingView.isDragging && !floatingView.isAnimatingTransition) {
         NSInteger count = activeButtons.count > 0 ? (NSInteger)activeButtons.count : (NSInteger)self.items.count;
         NSInteger idx = wcd_selectedIndexForTabBar(self);
         CGRect btnRectInGlass = CGRectZero;
