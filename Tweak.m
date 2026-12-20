@@ -5161,14 +5161,57 @@ static UIView *wcl_findPlusMenuCardView(UIView *rootView) {
     return best;
 }
 
+static void wcl_hidePlusMenuDecorationLayers(UIView *v, BOOL clear) {
+    if (!v || !v.layer) return;
+    if (clear) {
+        if (v.layer.backgroundColor && CGColorGetAlpha(v.layer.backgroundColor) > 0.01) {
+            if (!objc_getAssociatedObject(v.layer, &kWCLOrigLayerBgKey)) {
+                objc_setAssociatedObject(v.layer, &kWCLOrigLayerBgKey,
+                                         [UIColor colorWithCGColor:v.layer.backgroundColor],
+                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            v.layer.backgroundColor = [UIColor clearColor].CGColor;
+        }
+    } else {
+        UIColor *savedBg = objc_getAssociatedObject(v.layer, &kWCLOrigLayerBgKey);
+        if (savedBg) {
+            v.layer.backgroundColor = savedBg.CGColor;
+            objc_setAssociatedObject(v.layer, &kWCLOrigLayerBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+
+    // 微信右上角「+」菜单常用 CAShapeLayer 绘制圆角黑底和顶部小三角（其 frame 常为 CGRectZero），必须无视 frame 直接隐藏
+    NSArray<CALayer *> *sublayers = [v.layer.sublayers copy];
+    for (CALayer *layer in sublayers) {
+        if ([layer.delegate isKindOfClass:[UIView class]]) continue;
+        BOOL isDecorLayer = ([layer isKindOfClass:[CAShapeLayer class]] ||
+                             [layer isKindOfClass:[CAGradientLayer class]] ||
+                             (layer.backgroundColor && CGColorGetAlpha(layer.backgroundColor) > 0.01) ||
+                             layer.contents != nil);
+        if (isDecorLayer) {
+            if (clear) {
+                if (!objc_getAssociatedObject(layer, &kWCLHiddenLayerKey)) {
+                    objc_setAssociatedObject(layer, &kWCLHiddenLayerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    objc_setAssociatedObject(layer, &kWCLOrigLayerHiddenKey, @(layer.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
+                layer.hidden = YES;
+            } else if ([objc_getAssociatedObject(layer, &kWCLHiddenLayerKey) boolValue]) {
+                NSNumber *origHidden = objc_getAssociatedObject(layer, &kWCLOrigLayerHiddenKey);
+                layer.hidden = origHidden ? origHidden.boolValue : NO;
+                objc_setAssociatedObject(layer, &kWCLHiddenLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(layer, &kWCLOrigLayerHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+    }
+}
+
 static void wcl_clearPlusMenuNativeBgRecursive(UIView *v, CGFloat cardW, CGFloat cardH, int depth, BOOL clear) {
-    if (!v || depth > 5) return;
+    if (!v || depth > 6) return;
     if (v.tag == kWCLPlusMenuGlassTag) return;
 
     if ([v isKindOfClass:[UIImageView class]]) {
-        // 仅清除容器图像与边框，不隐藏包含按钮的容器视图（避免点击无反应）
         wcl_markNativeBubbleImageView((UIImageView *)v, clear);
-    } else {
+    } else if (![v isKindOfClass:[UILabel class]]) {
         wcl_setBgClearedByUs(v, clear);
         if (clear) {
             wcl_setOpaqueByUs(v, NO);
@@ -5177,12 +5220,15 @@ static void wcl_clearPlusMenuNativeBgRecursive(UIView *v, CGFloat cardW, CGFloat
             wcl_restoreOpaqueByUs(v);
             wcl_setLayerVisualsForBubble(v, NO);
         }
-        wcl_clearLayersInView(v, cardW, cardH, NO, clear);
     }
+    wcl_hidePlusMenuDecorationLayers(v, clear);
 
     for (UIView *sub in [v.subviews copy]) {
         if (sub.tag == kWCLPlusMenuGlassTag) continue;
-        NSString *cls = NSStringFromClass([sub class]);
+        if ([sub isKindOfClass:[UILabel class]]) {
+            wcl_setBgClearedByUs(sub, clear);
+            continue;
+        }
         CGFloat w = CGRectGetWidth(sub.frame), h = CGRectGetHeight(sub.frame);
         BOOL hasInteractive = wcl_containsInteractiveOrInput(sub);
 
@@ -5200,27 +5246,64 @@ static void wcl_clearPlusMenuNativeBgRecursive(UIView *v, CGFloat cardW, CGFloat
             continue;
         }
         if ([sub isKindOfClass:[UIImageView class]]) {
-            BOOL isMenuSmallIcon = (w >= 12.0 && w <= 38.0 && h >= 12.0 && h <= 38.0 && CGRectGetMinY(sub.frame) >= 8.0 && sub.subviews.count == 0);
+            // 仅保留菜单项内部的小图标；顶部小三角箭头（通常在最上方或高度<=18）和大黑底图一律清除
+            BOOL isMenuSmallIcon = (w >= 14.0 && w <= 36.0 && h >= 14.0 && h <= 36.0 &&
+                                    CGRectGetMinY(sub.frame) >= 8.0 && sub.subviews.count == 0);
             if (!isMenuSmallIcon) {
-                // wcl_markNativeBubbleImageView 仅在 subviews.count == 0 时隐藏，含子按钮时保持 hidden=NO 仅清空底图与黑边
                 wcl_markNativeBubbleImageView((UIImageView *)sub, clear);
                 if (sub.subviews.count > 0) {
                     wcl_clearPlusMenuNativeBgRecursive(sub, cardW, cardH, depth + 1, clear);
                 }
                 continue;
             }
+            continue;
         }
-        BOOL isBgNamed = ([cls containsString:@"Background"] || [cls containsString:@"BgView"] ||
-                          [cls containsString:@"Border"] || [cls containsString:@"Shadow"] ||
-                          [cls containsString:@"Backdrop"]);
-        if (isBgNamed && !hasInteractive && sub.subviews.count == 0) {
+        // 分割线保留给样式函数柔化，不直接隐藏
+        BOOL isSeparatorLine = (w >= 60.0 && h > 0.0 && h <= 1.5 && sub.subviews.count == 0);
+        if (isSeparatorLine) continue;
+
+        // 纯装饰深色底块（无子视图、非文字、非按钮）直接清除并隐藏
+        if (!hasInteractive && sub.subviews.count == 0) {
+            wcl_setBgClearedByUs(sub, clear);
+            wcl_hidePlusMenuDecorationLayers(sub, clear);
             wcl_setViewHiddenByUs(sub, clear);
             continue;
         }
-        if ([sub isKindOfClass:[UITableView class]] || [sub isKindOfClass:[UITableViewCell class]] ||
-            [cls containsString:@"ContentView"] || [cls containsString:@"Menu"] || hasInteractive) {
-            wcl_setViewHiddenByUs(sub, NO);
-            wcl_clearPlusMenuNativeBgRecursive(sub, cardW, cardH, depth + 1, clear);
+
+        // 含子视图或交互按钮的容器：绝不隐藏，仅清空背景色/边框/装饰层并继续递归
+        wcl_setViewHiddenByUs(sub, NO);
+        wcl_clearPlusMenuNativeBgRecursive(sub, cardW, cardH, depth + 1, clear);
+    }
+}
+
+static void wcl_clearPlusMenuIvars(UIView *target, BOOL clear) {
+    if (!target) return;
+    static const char *const kPlusBgIvars[] = {
+        "m_bgImageView", "m_backgroundImageView", "m_bgView", "m_backgroundView",
+        "m_arrowImageView", "m_arrowView", "m_triangleImageView", "m_triangleView",
+        "m_maskView", "m_blurView", "m_visualEffectView", "m_shadowView", "m_borderView"
+    };
+    for (size_t i = 0; i < sizeof(kPlusBgIvars) / sizeof(kPlusBgIvars[0]); i++) {
+        id obj = wcl_safeObjectIvar(target, kPlusBgIvars[i]);
+        if ([obj isKindOfClass:[UIImageView class]]) {
+            wcl_markNativeBubbleImageView((UIImageView *)obj, clear);
+        } else if ([obj isKindOfClass:[UIVisualEffectView class]]) {
+            UIVisualEffectView *ev = (UIVisualEffectView *)obj;
+            wcl_setVisualEffectByUs(ev, clear);
+            wcl_setBgClearedByUs(ev, clear);
+            wcl_setBgClearedByUs(ev.contentView, clear);
+            if (!wcl_containsInteractiveOrInput(ev) && ev.contentView.subviews.count == 0) {
+                wcl_setViewHiddenByUs(ev, clear);
+            }
+        } else if ([obj isKindOfClass:[UIView class]]) {
+            UIView *v = (UIView *)obj;
+            if (v.tag == kWCLPlusMenuGlassTag) continue;
+            wcl_setBgClearedByUs(v, clear);
+            wcl_setLayerVisualsForBubble(v, clear);
+            wcl_hidePlusMenuDecorationLayers(v, clear);
+            if (!wcl_containsInteractiveOrInput(v) && v.subviews.count == 0) {
+                wcl_setViewHiddenByUs(v, clear);
+            }
         }
     }
 }
@@ -5242,37 +5325,65 @@ static void wcl_decoratePlusMenu(UIView *rootView) {
 
     if (!on) {
         if (glass) glass.hidden = YES;
+        wcl_clearPlusMenuIvars(rootView, NO);
+        wcl_clearPlusMenuIvars(card, NO);
         wcl_clearPlusMenuNativeBgRecursive(card, cardW, cardH, 0, NO);
         wcl_restoreClipsToBoundsByUs(card);
         wcl_stylePlusMenuItemsRecursive(card, fgColor, NO, 0);
         return;
     }
 
-    // 1. 清除 card 及其内部原黑色背景/边框图，绝不隐藏包含交互按钮的容器
+    // 1. 清除 rootView 与 card 上所有已知背景/箭头 ivar 及内部黑色背景图、CAShapeLayer 黑底/三角
     wcl_setViewHiddenByUs(card, NO);
     wcl_setClipsToBoundsByUs(card, NO);
+    wcl_clearPlusMenuIvars(rootView, YES);
+    wcl_clearPlusMenuIvars(card, YES);
     wcl_clearPlusMenuNativeBgRecursive(card, cardW, cardH, 0, YES);
 
-    // 2. 同步清除 rootView 上位于 card 背后的纯装饰深色底图、黑边与三角箭头（不碰含交互控件的视图）
-    if (card != rootView) {
-        CGRect cardInRoot = [card.superview convertRect:card.frame toView:rootView];
-        for (UIView *sub in rootView.subviews) {
-            if (sub == card || sub.tag == kWCLPlusMenuGlassTag) continue;
-            if (wcl_containsInteractiveOrInput(sub)) continue;
-            if ([sub isKindOfClass:[UIImageView class]]) {
-                if (CGRectIntersectsRect(sub.frame, CGRectInset(cardInRoot, -16.0, -16.0))) {
-                    wcl_markNativeBubbleImageView((UIImageView *)sub, YES);
+    // 2. 向上沿父视图链（直到 rootView）清除位于 card 背后的黑色背景容器、UIImageView 底图与顶部小三角
+    UIView *parent = card.superview;
+    int upDepth = 0;
+    while (parent && upDepth < 4) {
+        CGFloat pw = CGRectGetWidth(parent.bounds);
+        // 若父视图本身是菜单容器（非全屏透明点击遮罩），直接清空其自身背景图/底色/边框
+        if (pw > 0 && pw <= 300.0) {
+            if ([parent isKindOfClass:[UIImageView class]]) {
+                wcl_markNativeBubbleImageView((UIImageView *)parent, YES);
+            } else {
+                wcl_setBgClearedByUs(parent, YES);
+                wcl_setOpaqueByUs(parent, NO);
+                wcl_setLayerVisualsForBubble(parent, YES);
+            }
+            wcl_clearPlusMenuIvars(parent, YES);
+        }
+        wcl_hidePlusMenuDecorationLayers(parent, YES);
+
+        CGRect cardInParent = [card.superview convertRect:card.frame toView:parent];
+        CGRect expanded = CGRectInset(cardInParent, -24.0, -28.0);
+        for (UIView *sib in [parent.subviews copy]) {
+            if (sib == card || sib.tag == kWCLPlusMenuGlassTag) continue;
+            if (CGRectIntersectsRect(sib.frame, expanded) &&
+                CGRectGetWidth(sib.frame) <= cardW + 48.0 &&
+                CGRectGetHeight(sib.frame) <= cardH + 52.0) {
+                BOOL sibHasInteractive = wcl_containsInteractiveOrInput(sib);
+                if ([sib isKindOfClass:[UIImageView class]]) {
+                    wcl_markNativeBubbleImageView((UIImageView *)sib, YES);
+                } else {
+                    wcl_setBgClearedByUs(sib, YES);
+                    wcl_setLayerVisualsForBubble(sib, YES);
+                    wcl_hidePlusMenuDecorationLayers(sib, YES);
+                    if (!sibHasInteractive && sib.subviews.count == 0) {
+                        wcl_setViewHiddenByUs(sib, YES);
+                    }
                 }
-            } else if (sub.subviews.count == 0 &&
-                       CGRectIntersectsRect(sub.frame, cardInRoot) &&
-                       CGRectGetWidth(sub.frame) <= cardW + 24.0 &&
-                       CGRectGetHeight(sub.frame) <= cardH + 24.0) {
-                wcl_setViewHiddenByUs(sub, YES);
             }
         }
+        if (parent == rootView) break;
+        parent = parent.superview;
+        upDepth++;
     }
 
-    // 3. 替换为与聊天气泡同级晶莹剔透的厚透镜液态玻璃（userInteractionEnabled=NO 确保不挡点击）
+    // 3. 替换为与聊天气泡完全一致的晶莹剔透厚透镜液态玻璃（userInteractionEnabled=NO 确保不挡点击）
     if (!glass) {
         glass = [[WCLLiquidCapsuleView alloc] initWithFrame:card.bounds];
         glass.tag = kWCLPlusMenuGlassTag;
@@ -5288,12 +5399,11 @@ static void wcl_decoratePlusMenu(UIView *rootView) {
         glass.frame = target;
     }
 
-    UIColor *plusTint = dark
-        ? [UIColor colorWithWhite:0.10 alpha:0.14]
-        : [UIColor colorWithWhite:1.0 alpha:0.18];
+    // 与聊天气泡一致的晶莹通透参数
+    UIColor *plusTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
     [glass syncWithGlobalParams:plusTint];
-    glass.refractionNorm = 0.88;
-    glass.blurRadius = 1.4;
+    glass.refractionNorm = MAX(0.75, wcl_normalizedRefraction());
+    glass.blurRadius = MAX(1.2, MIN(3.0, gPrefs.blurRadius));
     glass.transparentMode = YES;
     glass.meshEnabled = YES;
     [glass applyBackdropEffectsIfNeeded];
