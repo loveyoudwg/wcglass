@@ -5050,33 +5050,35 @@ static void wcl_clearContextMenuBgRecursive(UIView *v, CGFloat refW, CGFloat ref
     if (!v || depth > 5) return;
     if (v.tag == kWCLMenuGlassTag) return;
 
+    // 仅清理菜单自身的大面积背景图/背景层，绝不误伤菜单按钮内的小图标与按钮布局
     if ([v isKindOfClass:[UIImageView class]]) {
         UIImageView *iv = (UIImageView *)v;
         CGFloat w = CGRectGetWidth(iv.bounds), h = CGRectGetHeight(iv.bounds);
-        BOOL isMenuIcon = (w >= 14.0 && w <= 40.0 && h >= 14.0 && h <= 40.0 && iv.subviews.count == 0);
-        if (!isMenuIcon) {
+        BOOL isMenuBigBg = (w >= refW * 0.65 && h >= refH * 0.55);
+        if (isMenuBigBg) {
             wcl_markNativeBubbleImageView(iv, clear);
         }
-    } else if (![v isKindOfClass:[UILabel class]]) {
-        wcl_setBgClearedByUs(v, clear);
-        if (clear) {
-            wcl_setOpaqueByUs(v, NO);
-            wcl_setLayerVisualsForBubble(v, YES);
-        } else {
-            wcl_restoreOpaqueByUs(v);
-            wcl_setLayerVisualsForBubble(v, NO);
-        }
-        wcl_clearLayersInView(v, refW, refH, NO, clear);
+        return;
     }
+
+    if ([v isKindOfClass:[UILabel class]] || [v isKindOfClass:[UIControl class]]) {
+        wcl_setBgClearedByUs(v, clear);
+        return;
+    }
+
+    wcl_setBgClearedByUs(v, clear);
+    if (clear) {
+        wcl_setOpaqueByUs(v, NO);
+    } else {
+        wcl_restoreOpaqueByUs(v);
+    }
+    wcl_clearLayersInView(v, refW, refH, NO, clear);
 
     for (UIView *sub in [v.subviews copy]) {
         if (sub.tag == kWCLMenuGlassTag) continue;
-        if ([sub isKindOfClass:[UILabel class]]) {
-            wcl_setBgClearedByUs(sub, clear);
-            continue;
-        }
         NSString *cls = NSStringFromClass([sub class]);
         BOOL hasInteractive = wcl_containsInteractiveOrInput(sub);
+
         if ([sub isKindOfClass:[UIVisualEffectView class]]) {
             UIVisualEffectView *ev = (UIVisualEffectView *)sub;
             wcl_setVisualEffectByUs(ev, clear);
@@ -5089,6 +5091,7 @@ static void wcl_clearContextMenuBgRecursive(UIView *v, CGFloat refW, CGFloat ref
             }
             continue;
         }
+
         BOOL isArrowOrBg = ([cls containsString:@"Arrow"] || [cls containsString:@"Triangle"] ||
                             [cls containsString:@"Background"] || [cls containsString:@"Platter"] ||
                             [cls containsString:@"Backdrop"] || [cls containsString:@"Shadow"]);
@@ -5096,7 +5099,8 @@ static void wcl_clearContextMenuBgRecursive(UIView *v, CGFloat refW, CGFloat ref
             wcl_setViewHiddenByUs(sub, clear);
             continue;
         }
-        if (sub.subviews.count > 0 || hasInteractive || [sub isKindOfClass:[UIImageView class]]) {
+
+        if (sub.subviews.count > 0 || [sub isKindOfClass:[UIImageView class]]) {
             wcl_clearContextMenuBgRecursive(sub, refW, refH, depth + 1, clear);
         }
     }
@@ -5117,7 +5121,6 @@ static void wcl_decorateContextMenu(UIView *menuView) {
         return;
     }
 
-    wcl_setClipsToBoundsByUs(menuView, NO);
     wcl_clearContextMenuBgRecursive(menuView, mw, mh, 0, YES);
 
     if (!glass) {
@@ -5539,6 +5542,7 @@ static void (*orig_uiSegLayout)(id, SEL) = NULL;
 static void (*orig_uiSegSetIdx)(id, SEL, NSInteger) = NULL;
 
 static void wcl_animateSegmentedGlassLens(UIView *segView, BOOL animated) {
+    return;
     if (!segView || CGRectIsEmpty(segView.bounds)) return;
     WCLLiquidCapsuleView *barGlass = (WCLLiquidCapsuleView *)[segView viewWithTag:kWCLSegBarGlassTag];
     WCLLiquidCapsuleView *lens = (WCLLiquidCapsuleView *)[segView viewWithTag:kWCLSegLensTag];
@@ -5940,27 +5944,7 @@ static void wcl_initHooks(void) {
             wcl_hookVoidNoArgMethod("MMMainFrameRightTopMenu", @selector(layoutSubviews), (IMP)wcl_mmRightTopMenuLayout, (IMP *)&orig_mmRightTopMenuLayout);
         }
 
-        // 5.5. 顶部分段胶囊栏液态玻璃与滑动动效 (ThemeBoxSegmentedView / UISegmentedControl)
-        Class tbSegCls = NSClassFromString(@"ThemeBoxSegmentedView");
-        if (tbSegCls) {
-            wcl_hookVoidNoArgMethod("ThemeBoxSegmentedView", @selector(layoutSubviews), (IMP)wcl_tbSegLayout, (IMP *)&orig_tbSegLayout);
-            SEL setIdxSel = NSSelectorFromString(@"setSelectedSegmentIndex:");
-            Method m = class_getInstanceMethod(tbSegCls, setIdxSel);
-            if (m) {
-                orig_tbSegSetIdx = (void (*)(id, SEL, NSInteger))method_getImplementation(m);
-                method_setImplementation(m, (IMP)wcl_tbSegSetIdx);
-            }
-        }
-        Class uiSegCls = [UISegmentedControl class];
-        if (uiSegCls) {
-            wcl_hookVoidNoArgMethod("UISegmentedControl", @selector(layoutSubviews), (IMP)wcl_uiSegLayout, (IMP *)&orig_uiSegLayout);
-            SEL setIdxSel = @selector(setSelectedSegmentIndex:);
-            Method m = class_getInstanceMethod(uiSegCls, setIdxSel);
-            if (m) {
-                orig_uiSegSetIdx = (void (*)(id, SEL, NSInteger))method_getImplementation(m);
-                method_setImplementation(m, (IMP)wcl_uiSegSetIdx);
-            }
-        }
+        // 5.5. 顶部分段胶囊栏已取消液态玻璃，保持原样
 
         // 6. 微信原生设置页入口
         Class settingCls = NSClassFromString(@"NewSettingViewController");
