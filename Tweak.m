@@ -5,7 +5,7 @@
 #import <math.h>
 #import <stdlib.h>
 
-// LiquidGlass 3.2 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明)，保留其余全部功能。
+// LiquidGlass 3.3 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明)，保留其余全部功能。
 
 #pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
@@ -25,7 +25,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleKind) {
     WCLBubbleKindPay
 };
 
-#pragma mark - Preference Keys (液态玻璃 3.2)
+#pragma mark - Preference Keys (液态玻璃 3.3)
 
 // 界面总开关 & 液态玻璃核心参数
 static NSString *const kWCLMasterEnabledKey       = @"WCL2_Master_Enabled";
@@ -77,6 +77,8 @@ static const NSInteger kWCLGlobalBgTag       = 952729;
 static const NSInteger kWCLMenuGlassTag      = 952730;
 static const NSInteger kWCLSearchGlassTag    = 952731;
 static const NSInteger kWCLPlusMenuGlassTag  = 952732;
+static const NSInteger kWCLSegBarGlassTag    = 952733;
+static const NSInteger kWCLSegLensTag        = 952734;
 
 // Unique Associated Object Keys
 static char kWCLHiddenByUsKey;
@@ -2000,7 +2002,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 @end
 
-// --- Main Page: 液态玻璃 3.2 ---
+// --- Main Page: 液态玻璃 3.3 ---
 @interface WCLGlassSettingsViewController : WCLSettingsBaseVC
 @end
 
@@ -2023,7 +2025,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
     UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 4, header.bounds.size.width - 32, 42)];
     titleLbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    titleLbl.text = @"液态玻璃 3.2";
+    titleLbl.text = @"液态玻璃 3.3";
     titleLbl.textAlignment = NSTextAlignmentCenter;
     titleLbl.font = [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold];
     [header addSubview:titleLbl];
@@ -2044,7 +2046,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 - (void)wcl_resetTapped {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"恢复默认参数"
-                                                                   message:@"将恢复为「液态玻璃 3.2」默认配色与滑块数值。"
+                                                                   message:@"将恢复为「液态玻璃 3.3」默认配色与滑块数值。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"重置" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
@@ -5044,47 +5046,100 @@ static void wcl_voiceLayoutContent(UIView *self, SEL _cmd) {
     wcl_updateBubbleGlass(self);
 }
 
+static void wcl_clearContextMenuBgRecursive(UIView *v, CGFloat refW, CGFloat refH, int depth, BOOL clear) {
+    if (!v || depth > 5) return;
+    if (v.tag == kWCLMenuGlassTag) return;
+
+    if ([v isKindOfClass:[UIImageView class]]) {
+        UIImageView *iv = (UIImageView *)v;
+        CGFloat w = CGRectGetWidth(iv.bounds), h = CGRectGetHeight(iv.bounds);
+        BOOL isMenuIcon = (w >= 14.0 && w <= 40.0 && h >= 14.0 && h <= 40.0 && iv.subviews.count == 0);
+        if (!isMenuIcon) {
+            wcl_markNativeBubbleImageView(iv, clear);
+        }
+    } else if (![v isKindOfClass:[UILabel class]]) {
+        wcl_setBgClearedByUs(v, clear);
+        if (clear) {
+            wcl_setOpaqueByUs(v, NO);
+            wcl_setLayerVisualsForBubble(v, YES);
+        } else {
+            wcl_restoreOpaqueByUs(v);
+            wcl_setLayerVisualsForBubble(v, NO);
+        }
+        wcl_clearLayersInView(v, refW, refH, NO, clear);
+    }
+
+    for (UIView *sub in [v.subviews copy]) {
+        if (sub.tag == kWCLMenuGlassTag) continue;
+        if ([sub isKindOfClass:[UILabel class]]) {
+            wcl_setBgClearedByUs(sub, clear);
+            continue;
+        }
+        NSString *cls = NSStringFromClass([sub class]);
+        BOOL hasInteractive = wcl_containsInteractiveOrInput(sub);
+        if ([sub isKindOfClass:[UIVisualEffectView class]]) {
+            UIVisualEffectView *ev = (UIVisualEffectView *)sub;
+            wcl_setVisualEffectByUs(ev, clear);
+            wcl_setBgClearedByUs(ev, clear);
+            wcl_setBgClearedByUs(ev.contentView, clear);
+            if (!hasInteractive && ev.contentView.subviews.count == 0) {
+                wcl_setViewHiddenByUs(ev, clear);
+            } else {
+                wcl_clearContextMenuBgRecursive(ev.contentView, refW, refH, depth + 1, clear);
+            }
+            continue;
+        }
+        BOOL isArrowOrBg = ([cls containsString:@"Arrow"] || [cls containsString:@"Triangle"] ||
+                            [cls containsString:@"Background"] || [cls containsString:@"Platter"] ||
+                            [cls containsString:@"Backdrop"] || [cls containsString:@"Shadow"]);
+        if (isArrowOrBg && !hasInteractive && sub.subviews.count == 0) {
+            wcl_setViewHiddenByUs(sub, clear);
+            continue;
+        }
+        if (sub.subviews.count > 0 || hasInteractive || [sub isKindOfClass:[UIImageView class]]) {
+            wcl_clearContextMenuBgRecursive(sub, refW, refH, depth + 1, clear);
+        }
+    }
+}
+
 static void wcl_decorateContextMenu(UIView *menuView) {
     if (!menuView || CGRectIsEmpty(menuView.bounds)) return;
-    if (CGRectGetWidth(menuView.bounds) < 60.0 || CGRectGetHeight(menuView.bounds) < 28.0) return;
+    CGFloat mw = CGRectGetWidth(menuView.bounds);
+    CGFloat mh = CGRectGetHeight(menuView.bounds);
+    if (mw < 60.0 || mh < 28.0) return;
 
     WCLLiquidCapsuleView *glass = (WCLLiquidCapsuleView *)[menuView viewWithTag:kWCLMenuGlassTag];
     BOOL on = (gPrefs.masterEnabled && gPrefs.menuGlassEnabled);
     if (!on) {
         if (glass) glass.hidden = YES;
-        wcl_setBgClearedByUs(menuView, NO);
+        wcl_clearContextMenuBgRecursive(menuView, mw, mh, 0, NO);
+        wcl_restoreClipsToBoundsByUs(menuView);
         return;
     }
 
-    wcl_setBgClearedByUs(menuView, YES);
-    for (UIView *sub in menuView.subviews) {
-        if (sub.tag == kWCLMenuGlassTag) continue;
-        NSString *cls = NSStringFromClass([sub class]);
-        if ([cls containsString:@"Background"] || [cls containsString:@"VisualEffect"] ||
-            [cls containsString:@"Platter"]) {
-            if (!wcl_containsInteractiveOrInput(sub)) {
-                wcl_setViewHiddenByUs(sub, YES);
-            }
-        }
-    }
+    wcl_setClipsToBoundsByUs(menuView, NO);
+    wcl_clearContextMenuBgRecursive(menuView, mw, mh, 0, YES);
 
     if (!glass) {
         glass = [[WCLLiquidCapsuleView alloc] initWithFrame:menuView.bounds];
         glass.tag = kWCLMenuGlassTag;
+        glass.userInteractionEnabled = NO;
         glass.capsuleMode = NO;
         glass.maxCornerRadius = 18.0;
         glass.enableShadow = YES;
         [menuView insertSubview:glass atIndex:0];
     }
     glass.hidden = NO;
-    glass.frame = menuView.bounds;
-    BOOL dark = (menuView.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    UIColor *menuTint = dark
-        ? [UIColor colorWithWhite:0.12 alpha:0.32]
-        : [UIColor colorWithWhite:1.0 alpha:0.42];
+    if (!CGRectEqualToRect(glass.frame, menuView.bounds)) {
+        glass.frame = menuView.bounds;
+    }
+
+    // 与聊天气泡完全一致的晶莹剔透参数
+    UIColor *menuTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
     [glass syncWithGlobalParams:menuTint];
-    glass.refractionNorm = 0.80;
-    glass.blurRadius = 3.2;
+    glass.refractionNorm = MAX(0.75, wcl_normalizedRefraction());
+    glass.blurRadius = MAX(1.2, MIN(3.0, gPrefs.blurRadius));
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
     [glass applyBackdropEffectsIfNeeded];
     [glass setNeedsLayout];
@@ -5475,6 +5530,144 @@ static void wcl_ctxMenuLayoutSubviews(UIView *self, SEL _cmd) {
     wcl_decorateContextMenu(self);
 }
 
+
+#pragma mark - 4.5. 顶部分段胶囊栏液态玻璃与滑动动效 (参考 ThemeBox 2: ThemeBoxSegmentedView)
+
+static void (*orig_tbSegLayout)(id, SEL) = NULL;
+static void (*orig_tbSegSetIdx)(id, SEL, NSInteger) = NULL;
+static void (*orig_uiSegLayout)(id, SEL) = NULL;
+static void (*orig_uiSegSetIdx)(id, SEL, NSInteger) = NULL;
+
+static void wcl_animateSegmentedGlassLens(UIView *segView, BOOL animated) {
+    if (!segView || CGRectIsEmpty(segView.bounds)) return;
+    WCLLiquidCapsuleView *barGlass = (WCLLiquidCapsuleView *)[segView viewWithTag:kWCLSegBarGlassTag];
+    WCLLiquidCapsuleView *lens = (WCLLiquidCapsuleView *)[segView viewWithTag:kWCLSegLensTag];
+    if (!gPrefs.masterEnabled) {
+        if (barGlass) barGlass.hidden = YES;
+        if (lens) lens.hidden = YES;
+        return;
+    }
+
+    CGFloat w = CGRectGetWidth(segView.bounds);
+    CGFloat h = CGRectGetHeight(segView.bounds);
+    if (w < 80.0 || h < 24.0 || h > 68.0) return;
+
+    // 1. 外层晶莹玻璃胶囊底座
+    wcl_setBgClearedByUs(segView, YES);
+    wcl_setClipsToBoundsByUs(segView, NO);
+    if (!barGlass) {
+        barGlass = [[WCLLiquidCapsuleView alloc] initWithFrame:segView.bounds];
+        barGlass.tag = kWCLSegBarGlassTag;
+        barGlass.userInteractionEnabled = NO;
+        barGlass.capsuleMode = YES;
+        barGlass.enableShadow = YES;
+        [segView insertSubview:barGlass atIndex:0];
+    }
+    barGlass.hidden = NO;
+    barGlass.frame = segView.bounds;
+    barGlass.maxCornerRadius = h * 0.5;
+    UIColor *baseTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
+    [barGlass syncWithGlobalParams:baseTint];
+    barGlass.refractionNorm = MAX(0.70, wcl_normalizedRefraction());
+    barGlass.blurRadius = MAX(1.2, MIN(3.0, gPrefs.blurRadius));
+    barGlass.transparentMode = YES;
+    barGlass.meshEnabled = YES;
+    [barGlass applyBackdropEffectsIfNeeded];
+    [barGlass setNeedsLayout];
+
+    // 2. 计算当前选中项位置（支持 UISegmentedControl 及 ThemeBoxSegmentedView）
+    NSInteger count = 0;
+    NSInteger selIdx = 0;
+    if ([segView isKindOfClass:[UISegmentedControl class]]) {
+        UISegmentedControl *sc = (UISegmentedControl *)segView;
+        count = (NSInteger)sc.numberOfSegments;
+        selIdx = sc.selectedSegmentIndex;
+    } else if ([segView respondsToSelector:@selector(selectedSegmentIndex)]) {
+        @try {
+            selIdx = ((NSInteger (*)(id, SEL))objc_msgSend)(segView, @selector(selectedSegmentIndex));
+        } @catch (NSException *e) {}
+        NSMutableArray *btns = [NSMutableArray array];
+        for (UIView *sub in segView.subviews) {
+            if (sub.tag == kWCLSegBarGlassTag || sub.tag == kWCLSegLensTag || sub.hidden) continue;
+            if ([sub isKindOfClass:[UIControl class]] || [sub isKindOfClass:[UILabel class]]) {
+                [btns addObject:sub];
+            }
+        }
+        count = MAX(1, (NSInteger)btns.count);
+    }
+    if (count <= 0) count = 4;
+    if (selIdx < 0 || selIdx >= count) selIdx = 0;
+
+    CGFloat pad = 3.0;
+    CGFloat slotW = (w - pad * 2.0) / (CGFloat)count;
+    CGRect target = CGRectMake(pad + selIdx * slotW, pad, slotW, MAX(18.0, h - pad * 2.0));
+
+    if (!lens) {
+        lens = [[WCLLiquidCapsuleView alloc] initWithFrame:target];
+        lens.tag = kWCLSegLensTag;
+        lens.userInteractionEnabled = NO;
+        lens.capsuleMode = YES;
+        lens.lensClearCenterMode = YES;
+        lens.enableShadow = YES;
+        [segView insertSubview:lens aboveSubview:barGlass];
+    }
+    lens.hidden = NO;
+    BOOL isDark = (segView.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    UIColor *lensTint = isDark
+        ? [UIColor colorWithWhite:1.0 alpha:0.14]
+        : [UIColor colorWithWhite:1.0 alpha:0.28];
+    [lens syncWithGlobalParams:lensTint];
+    lens.refractionNorm = 0.80;
+    lens.blurRadius = 0.0;
+    lens.meshEnabled = YES;
+    lens.maxCornerRadius = target.size.height * 0.5;
+    [lens applyBackdropEffectsIfNeeded];
+
+    if (animated && !CGRectIsEmpty(lens.frame)) {
+        [UIView animateWithDuration:0.36
+                              delay:0
+             usingSpringWithDamping:0.68
+              initialSpringVelocity:0.65
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{
+            lens.frame = target;
+            [lens setNeedsLayout];
+        } completion:nil];
+    } else {
+        lens.frame = target;
+        [lens setNeedsLayout];
+    }
+
+    // 隐藏原生不透明蓝色选中胶囊底块
+    for (UIView *sub in segView.subviews) {
+        if (sub.tag == kWCLSegBarGlassTag || sub.tag == kWCLSegLensTag) continue;
+        if ([sub isKindOfClass:[UIImageView class]] && CGRectGetHeight(sub.frame) >= h * 0.5) {
+            wcl_setViewHiddenByUs(sub, YES);
+        }
+    }
+}
+
+static void wcl_tbSegLayout(UIView *self, SEL _cmd) {
+    if (orig_tbSegLayout) orig_tbSegLayout(self, _cmd);
+    wcl_animateSegmentedGlassLens(self, NO);
+}
+static void wcl_tbSegSetIdx(UIView *self, SEL _cmd, NSInteger idx) {
+    if (orig_tbSegSetIdx) orig_tbSegSetIdx(self, _cmd, idx);
+    wcl_animateSegmentedGlassLens(self, YES);
+}
+static void wcl_uiSegLayout(UIView *self, SEL _cmd) {
+    if (orig_uiSegLayout) orig_uiSegLayout(self, _cmd);
+    if (CGRectGetWidth(self.bounds) >= 180.0 && CGRectGetHeight(self.bounds) <= 56.0) {
+        wcl_animateSegmentedGlassLens(self, NO);
+    }
+}
+static void wcl_uiSegSetIdx(UIView *self, SEL _cmd, NSInteger idx) {
+    if (orig_uiSegSetIdx) orig_uiSegSetIdx(self, _cmd, idx);
+    if (CGRectGetWidth(self.bounds) >= 180.0 && CGRectGetHeight(self.bounds) <= 56.0) {
+        wcl_animateSegmentedGlassLens(self, YES);
+    }
+}
+
 #pragma mark - 5. 微信原生设置页入口 (NewSettingViewController)
 
 static void (*orig_reloadTableData)(id, SEL) = NULL;
@@ -5518,7 +5711,7 @@ static void wcl_reloadTableData(id self, SEL _cmd) {
             [cellCls respondsToSelector:cellSel] &&
             [tableMgr respondsToSelector:insertSecSel]) {
             id section = ((id (*)(id, SEL))objc_msgSend)(secCls, secSel);
-            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.2");
+            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.3");
             if (section && cell && [section respondsToSelector:addCellSel]) {
                 objc_setAssociatedObject(section, &kWCLSectionTagKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 ((void (*)(id, SEL, id))objc_msgSend)(section, addCellSel, cell);
@@ -5745,6 +5938,28 @@ static void wcl_initHooks(void) {
         Class mmRightTopMenuCls = NSClassFromString(@"MMMainFrameRightTopMenu");
         if (mmRightTopMenuCls) {
             wcl_hookVoidNoArgMethod("MMMainFrameRightTopMenu", @selector(layoutSubviews), (IMP)wcl_mmRightTopMenuLayout, (IMP *)&orig_mmRightTopMenuLayout);
+        }
+
+        // 5.5. 顶部分段胶囊栏液态玻璃与滑动动效 (ThemeBoxSegmentedView / UISegmentedControl)
+        Class tbSegCls = NSClassFromString(@"ThemeBoxSegmentedView");
+        if (tbSegCls) {
+            wcl_hookVoidNoArgMethod("ThemeBoxSegmentedView", @selector(layoutSubviews), (IMP)wcl_tbSegLayout, (IMP *)&orig_tbSegLayout);
+            SEL setIdxSel = NSSelectorFromString(@"setSelectedSegmentIndex:");
+            Method m = class_getInstanceMethod(tbSegCls, setIdxSel);
+            if (m) {
+                orig_tbSegSetIdx = (void (*)(id, SEL, NSInteger))method_getImplementation(m);
+                method_setImplementation(m, (IMP)wcl_tbSegSetIdx);
+            }
+        }
+        Class uiSegCls = [UISegmentedControl class];
+        if (uiSegCls) {
+            wcl_hookVoidNoArgMethod("UISegmentedControl", @selector(layoutSubviews), (IMP)wcl_uiSegLayout, (IMP *)&orig_uiSegLayout);
+            SEL setIdxSel = @selector(setSelectedSegmentIndex:);
+            Method m = class_getInstanceMethod(uiSegCls, setIdxSel);
+            if (m) {
+                orig_uiSegSetIdx = (void (*)(id, SEL, NSInteger))method_getImplementation(m);
+                method_setImplementation(m, (IMP)wcl_uiSegSetIdx);
+            }
         }
 
         // 6. 微信原生设置页入口
