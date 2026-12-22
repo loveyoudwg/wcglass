@@ -5,7 +5,7 @@
 #import <math.h>
 #import <stdlib.h>
 
-// LiquidGlass 3.3 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明)，保留其余全部功能。
+// LiquidGlass 3.2 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明)，保留其余全部功能。
 
 #pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
@@ -25,7 +25,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleKind) {
     WCLBubbleKindPay
 };
 
-#pragma mark - Preference Keys (液态玻璃 3.3)
+#pragma mark - Preference Keys (液态玻璃 3.2)
 
 // 界面总开关 & 液态玻璃核心参数
 static NSString *const kWCLMasterEnabledKey       = @"WCL2_Master_Enabled";
@@ -2000,7 +2000,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 @end
 
-// --- Main Page: 液态玻璃 3.3 ---
+// --- Main Page: 液态玻璃 3.2 ---
 @interface WCLGlassSettingsViewController : WCLSettingsBaseVC
 @end
 
@@ -2023,7 +2023,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
     UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 4, header.bounds.size.width - 32, 42)];
     titleLbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    titleLbl.text = @"液态玻璃 3.3";
+    titleLbl.text = @"液态玻璃 3.2";
     titleLbl.textAlignment = NSTextAlignmentCenter;
     titleLbl.font = [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold];
     [header addSubview:titleLbl];
@@ -2044,7 +2044,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 - (void)wcl_resetTapped {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"恢复默认参数"
-                                                                   message:@"将恢复为「液态玻璃 3.3」默认配色与滑块数值。"
+                                                                   message:@"将恢复为「液态玻璃 3.2」默认配色与滑块数值。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"重置" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
@@ -3011,15 +3011,15 @@ static void wcl_hideNavEdgeEffectView(UIView *v) {
     wcl_setViewHiddenByUs(v, hide);
     if (hide) wcl_setBgClearedByUs(v, YES);
 }
-__attribute__((unused)) static void wcl_edgeEffectLayout(UIView *self, SEL _cmd) {
+static void wcl_edgeEffectLayout(UIView *self, SEL _cmd) {
     if (orig_edgeEffectLayout) orig_edgeEffectLayout(self, _cmd);
     wcl_hideNavEdgeEffectView(self);
 }
-__attribute__((unused)) static void wcl_softEdgeEffectLayout(UIView *self, SEL _cmd) {
+static void wcl_softEdgeEffectLayout(UIView *self, SEL _cmd) {
     if (orig_softEdgeEffectLayout) orig_softEdgeEffectLayout(self, _cmd);
     wcl_hideNavEdgeEffectView(self);
 }
-__attribute__((unused)) static void wcl_hardEdgeEffectLayout(UIView *self, SEL _cmd) {
+static void wcl_hardEdgeEffectLayout(UIView *self, SEL _cmd) {
     if (orig_hardEdgeEffectLayout) orig_hardEdgeEffectLayout(self, _cmd);
     wcl_hideNavEdgeEffectView(self);
 }
@@ -3066,7 +3066,6 @@ static void wcl_applyGlobalBgToVC(UIViewController *vc, BOOL forceClearTable) {
 }
 
 static void wcl_applyNavGradientOnVC(UIViewController *vc) {
-    return;
     if (!vc || !vc.isViewLoaded) return;
     UIView *gradView = [vc.view viewWithTag:kWCLNavGradTag];
     BOOL show = (gPrefs.masterEnabled && gPrefs.navGradient);
@@ -3173,7 +3172,6 @@ static void wcl_clearNavBarBackgroundViews(UINavigationBar *navBar, BOOL clear) 
 }
 
 static void wcl_applyMainTabNavTransparent(UIViewController *vc) {
-    return;
     if (!vc || !vc.isViewLoaded) return;
     UINavigationController *nav = vc.navigationController;
     UINavigationBar *navBar = nav.navigationBar;
@@ -3316,27 +3314,27 @@ static void wcl_handleNavBarLayout(UINavigationBar *self) {
     }
 }
 
-__attribute__((unused)) static void wcl_navBarLayoutSubviews(UINavigationBar *self, SEL _cmd) {
+static void wcl_navBarLayoutSubviews(UINavigationBar *self, SEL _cmd) {
     if (orig_navBarLayoutSubviews) orig_navBarLayoutSubviews(self, _cmd);
     wcl_handleNavBarLayout(self);
 }
 
-__attribute__((unused)) static void wcl_mmNavBarLayoutSubviews(UINavigationBar *self, SEL _cmd) {
+static void wcl_mmNavBarLayoutSubviews(UINavigationBar *self, SEL _cmd) {
     if (orig_mmNavBarLayoutSubviews) orig_mmNavBarLayoutSubviews(self, _cmd);
     wcl_handleNavBarLayout(self);
 }
 
-__attribute__((unused)) static void wcl_navBarSetBgColor(UINavigationBar *self, SEL _cmd, UIColor *color) {
+static void wcl_navBarSetBgColor(UINavigationBar *self, SEL _cmd, UIColor *color) {
     UIColor *c = (gPrefs.masterEnabled && gPrefs.navHideBg && wcl_navBarBelongsToMainTab(self)) ? [UIColor clearColor] : color;
     if (orig_navBarSetBgColor) orig_navBarSetBgColor(self, _cmd, c);
 }
 
-__attribute__((unused)) static void wcl_mmNavBarSetBgColor(UINavigationBar *self, SEL _cmd, UIColor *color) {
+static void wcl_mmNavBarSetBgColor(UINavigationBar *self, SEL _cmd, UIColor *color) {
     UIColor *c = (gPrefs.masterEnabled && gPrefs.navHideBg && wcl_navBarBelongsToMainTab(self)) ? [UIColor clearColor] : color;
     if (orig_mmNavBarSetBgColor) orig_mmNavBarSetBgColor(self, _cmd, c);
 }
 
-__attribute__((unused)) static void wcl_navBarSetBarTintColor(UINavigationBar *self, SEL _cmd, UIColor *color) {
+static void wcl_navBarSetBarTintColor(UINavigationBar *self, SEL _cmd, UIColor *color) {
     UIColor *c = (gPrefs.masterEnabled && gPrefs.navHideBg && wcl_navBarBelongsToMainTab(self)) ? [UIColor clearColor] : color;
     if (orig_navBarSetBarTintColor) orig_navBarSetBarTintColor(self, _cmd, c);
 }
@@ -3587,7 +3585,6 @@ static void wcl_placeNavGlassCircle(UINavigationBar *navBar, UIView *contentView
 }
 
 static void wcl_applyChatNavStyle(UIViewController *vc) {
-    return;
     if (!vc || !vc.navigationController) return;
     UINavigationBar *navBar = vc.navigationController.navigationBar;
     if (!navBar) return;
@@ -5118,7 +5115,6 @@ static void wcl_decorateContextMenu(UIView *menuView) {
     if (!on) {
         if (glass) glass.hidden = YES;
         wcl_clearContextMenuBgRecursive(menuView, mw, mh, 0, NO);
-        wcl_restoreClipsToBoundsByUs(menuView);
         return;
     }
 
@@ -5138,7 +5134,7 @@ static void wcl_decorateContextMenu(UIView *menuView) {
         glass.frame = menuView.bounds;
     }
 
-    // 与聊天气泡完全一致的晶莹剔透参数
+    // 与聊天气泡一致的晶莹液态玻璃参数
     UIColor *menuTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
     [glass syncWithGlobalParams:menuTint];
     glass.refractionNorm = MAX(0.75, wcl_normalizedRefraction());
@@ -5534,7 +5530,6 @@ static void wcl_ctxMenuLayoutSubviews(UIView *self, SEL _cmd) {
     wcl_decorateContextMenu(self);
 }
 
-
 #pragma mark - 5. 微信原生设置页入口 (NewSettingViewController)
 
 static void (*orig_reloadTableData)(id, SEL) = NULL;
@@ -5578,7 +5573,7 @@ static void wcl_reloadTableData(id self, SEL _cmd) {
             [cellCls respondsToSelector:cellSel] &&
             [tableMgr respondsToSelector:insertSecSel]) {
             id section = ((id (*)(id, SEL))objc_msgSend)(secCls, secSel);
-            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.3");
+            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.2");
             if (section && cell && [section respondsToSelector:addCellSel]) {
                 objc_setAssociatedObject(section, &kWCLSectionTagKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 ((void (*)(id, SEL, id))objc_msgSend)(section, addCellSel, cell);
@@ -5672,7 +5667,21 @@ static void wcl_initHooks(void) {
         WCDSwizzleInstanceMethod(tabBarClass, @selector(layoutSubviews), @selector(wcd_layoutSubviews));
         WCDSwizzleInstanceMethod(tabBarClass, @selector(setSelectedItem:), @selector(wcd_setSelectedItem:));
 
-        // 2. 顶栏不做液态玻璃处理，完全保持 ThemeBox 2 / 微信原样
+        // 2. 主页 Tab 控制器（全局背景 + 主页顶栏透明 + 顶栏渐变）
+        wcl_hookVoidNoArgMethod("UINavigationBar", @selector(layoutSubviews), (IMP)wcl_navBarLayoutSubviews, (IMP *)&orig_navBarLayoutSubviews);
+        wcl_hookVoidObjMethod("UINavigationBar", @selector(setBackgroundColor:), (IMP)wcl_navBarSetBgColor, (IMP *)&orig_navBarSetBgColor);
+        wcl_hookVoidObjMethod("UINavigationBar", @selector(setBarTintColor:), (IMP)wcl_navBarSetBarTintColor, (IMP *)&orig_navBarSetBarTintColor);
+        wcl_hookVoidNoArgMethod("MMNavigationBarEdgeEffectView", @selector(layoutSubviews), (IMP)wcl_edgeEffectLayout, (IMP *)&orig_edgeEffectLayout);
+        wcl_hookVoidNoArgMethod("MMNavigationBarSoftEdgeEffectView", @selector(layoutSubviews), (IMP)wcl_softEdgeEffectLayout, (IMP *)&orig_softEdgeEffectLayout);
+        wcl_hookVoidNoArgMethod("MMNavigationBarHardEdgeEffectView", @selector(layoutSubviews), (IMP)wcl_hardEdgeEffectLayout, (IMP *)&orig_hardEdgeEffectLayout);
+
+        Class mmNavBarCls = NSClassFromString(@"MMUINavigationBar");
+        if (mmNavBarCls && wcl_classDefinesOwnMethod(mmNavBarCls, @selector(layoutSubviews))) {
+            wcl_hookVoidNoArgMethod("MMUINavigationBar", @selector(layoutSubviews), (IMP)wcl_mmNavBarLayoutSubviews, (IMP *)&orig_mmNavBarLayoutSubviews);
+        }
+        if (mmNavBarCls && wcl_classDefinesOwnMethod(mmNavBarCls, @selector(setBackgroundColor:))) {
+            wcl_hookVoidObjMethod("MMUINavigationBar", @selector(setBackgroundColor:), (IMP)wcl_mmNavBarSetBgColor, (IMP *)&orig_mmNavBarSetBgColor);
+        }
 
         Class mainVC = NSClassFromString(@"NewMainFrameViewController");
         if (mainVC) {
@@ -5792,8 +5801,6 @@ static void wcl_initHooks(void) {
         if (mmRightTopMenuCls) {
             wcl_hookVoidNoArgMethod("MMMainFrameRightTopMenu", @selector(layoutSubviews), (IMP)wcl_mmRightTopMenuLayout, (IMP *)&orig_mmRightTopMenuLayout);
         }
-
-        // 5.5. 顶部分段胶囊栏已取消液态玻璃，保持原样
 
         // 6. 微信原生设置页入口
         Class settingCls = NSClassFromString(@"NewSettingViewController");
