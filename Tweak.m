@@ -4335,12 +4335,13 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
                            (CGRectGetWidth(sub.frame) >= CGRectGetWidth(self.bounds) * 0.7 &&
                             CGRectGetHeight(sub.frame) >= CGRectGetHeight(self.bounds) * 0.7);
         if (!coversInput) continue;
-        if ([sub isKindOfClass:[UIImageView class]] && sub.subviews.count == 0) {
-            wcl_setViewHiddenByUs(sub, enabled || clearBg);
+        BOOL clearChild = (enabled || clearBg);
+        if ([sub isKindOfClass:[UIImageView class]]) {
+            wcl_markNativeBubbleImageView((UIImageView *)sub, clearChild);
         } else {
-            BOOL clearChild = (enabled || clearBg);
             wcl_setBgClearedByUs(sub, clearChild);
             wcl_clearLayersInView(sub, CGRectGetWidth(sub.bounds), CGRectGetHeight(sub.bounds), NO, clearChild);
+            wcl_setInputVisualState(sub, clearChild);
         }
     }
 
@@ -4357,10 +4358,33 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     wcl_setInputVisualState(self, YES);
 
     UIView *parent = self.superview;
-    if (parent && CGRectGetHeight(parent.bounds) <= 130.0 && CGRectGetWidth(parent.bounds) <= CGRectGetWidth(self.bounds) + 40.0) {
-        wcl_setBgClearedByUs(parent, clearBg);
-        wcl_clearLayersInView(parent, CGRectGetWidth(parent.bounds), CGRectGetHeight(parent.bounds), NO, clearBg);
-        wcl_setInputVisualState(parent, clearBg || enabled);
+    if (parent) {
+        if (CGRectGetHeight(parent.bounds) <= 140.0 && CGRectGetWidth(parent.bounds) <= CGRectGetWidth(self.bounds) + 48.0) {
+            if ([parent isKindOfClass:[UIImageView class]]) {
+                wcl_markNativeBubbleImageView((UIImageView *)parent, YES);
+            } else {
+                wcl_setBgClearedByUs(parent, YES);
+                wcl_clearLayersInView(parent, CGRectGetWidth(parent.bounds), CGRectGetHeight(parent.bounds), NO, YES);
+                wcl_setInputVisualState(parent, YES);
+            }
+        }
+        // 清理与输入框重叠的同级原生底图/边框视图（防止两行时错位形成双层气泡）
+        for (UIView *sib in parent.subviews) {
+            if (sib == self || sib.tag == kWCLInputGlassTag || sib.tag == kWCLChatBtnTag) continue;
+            if ([sib isKindOfClass:[UIControl class]] || [sib isKindOfClass:[UILabel class]]) continue;
+            if (CGRectIntersectsRect(sib.frame, self.frame) &&
+                CGRectGetWidth(sib.frame) >= CGRectGetWidth(self.bounds) * 0.70 &&
+                CGRectGetWidth(sib.frame) <= CGRectGetWidth(self.bounds) + 32.0 &&
+                CGRectGetHeight(sib.frame) >= 24.0 && CGRectGetHeight(sib.frame) <= 140.0) {
+                if ([sib isKindOfClass:[UIImageView class]]) {
+                    wcl_markNativeBubbleImageView((UIImageView *)sib, YES);
+                } else if (sib.subviews.count == 0) {
+                    wcl_setBgClearedByUs(sib, YES);
+                    wcl_setInputVisualState(sib, YES);
+                    wcl_setViewHiddenByUs(sib, YES);
+                }
+            }
+        }
     }
 
     if (!glass) {
