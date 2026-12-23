@@ -4109,12 +4109,24 @@ static void wcl_attachElasticFeedback(UIView *v) {
     [ctrl addTarget:[WCLActionHelper shared] action:@selector(handleElasticTouchUp:) forControlEvents:(UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel)];
 }
 
-static void wcl_decorateCompactButton(UIView *btnView, BOOL enabled) {
+static BOOL wcl_hasVisibleGrowText(UIView *v, int depth) {
+    if (!v || depth > 4 || v.hidden || v.alpha <= 0.05) return NO;
+    if ([NSStringFromClass([v class]) containsString:@"GrowText"] &&
+        CGRectGetWidth(v.bounds) >= 80.0 && CGRectGetHeight(v.bounds) >= 20.0) {
+        return YES;
+    }
+    for (UIView *sub in v.subviews) {
+        if (wcl_hasVisibleGrowText(sub, depth + 1)) return YES;
+    }
+    return NO;
+}
+
+static void wcl_decorateCompactButton(UIView *btnView, BOOL enabled, BOOL allowVoicePill) {
     WCLLiquidCapsuleView *glass = (WCLLiquidCapsuleView *)[btnView viewWithTag:kWCLChatBtnTag];
     CGRect b = btnView.bounds;
     BOOL isCircle = (b.size.width >= 24.0 && b.size.width <= 56.0 && b.size.height >= 24.0 && b.size.height <= 56.0);
     BOOL isVoicePill = NO;
-    if (b.size.width >= 120.0 && b.size.height >= 28.0 && b.size.height <= 56.0) {
+    if (allowVoicePill && b.size.width >= 120.0 && b.size.height >= 28.0 && b.size.height <= 56.0) {
         NSString *btnCls = NSStringFromClass([btnView class]);
         NSString *btnTitle = [btnView isKindOfClass:[UIButton class]] ? (((UIButton *)btnView).currentTitle ?: ((UIButton *)btnView).titleLabel.text) : nil;
         if (btnTitle.length > 0 || [btnCls containsString:@"Record"] || [btnCls containsString:@"Voice"]) {
@@ -4215,6 +4227,7 @@ static void wcl_processChatInputBar(UIView *barView) {
     wcl_clearKnownInputBgIvars(barView, clearBg);
     wcl_clearInputBgRecursive(barView, barView, 0, clearBg);
 
+    BOOL allowVoicePill = !wcl_hasVisibleGrowText(barView, 0);
     for (UIView *sub in barView.subviews) {
         if (sub.tag == kWCLInputGlassTag) continue;
         NSString *cls = NSStringFromClass([sub class]);
@@ -4222,11 +4235,11 @@ static void wcl_processChatInputBar(UIView *barView) {
         BOOL inTopStrip = (!CGRectIsEmpty(sub.frame) && CGRectGetMinY(sub.frame) < 115.0 && CGRectGetHeight(sub.frame) <= 125.0);
 
         if ([sub isKindOfClass:[UIButton class]] && inTopStrip) {
-            wcl_decorateCompactButton(sub, btnsGlass);
+            wcl_decorateCompactButton(sub, btnsGlass, allowVoicePill);
         } else if (inTopStrip && !isInputCtrl) {
             for (UIView *child in sub.subviews) {
                 if ([child isKindOfClass:[UIButton class]]) {
-                    wcl_decorateCompactButton(child, btnsGlass);
+                    wcl_decorateCompactButton(child, btnsGlass, allowVoicePill);
                 }
             }
         }
