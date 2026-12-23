@@ -2157,8 +2157,20 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
 @property (nonatomic, assign) CGFloat transitionDir;
 @property (nonatomic, assign) BOOL transitionFusionTriggered;
 
+// 点住放大按钮 & 底栏背景高度收缩弹簧状态
+@property (nonatomic, assign) BOOL isHolding;
+@property (nonatomic, assign) CGFloat barCompressProgress;
+@property (nonatomic, assign) CGFloat barCompressVel;
+@property (nonatomic, assign) CGFloat targetBarCompress;
+@property (nonatomic, assign) CGFloat appliedBarCompress;
+@property (nonatomic, assign) BOOL buttonsRestoredForTransition;
+
 - (void)updateAppearance;
 - (void)moveIndicatorToButtonRect:(CGRect)btnRectInSelf index:(NSInteger)index count:(NSInteger)count animated:(BOOL)animated;
+- (void)beginHoldAtX:(CGFloat)x inTabBar:(UITabBar *)tabBar;
+- (void)updateHoldAtX:(CGFloat)x;
+- (void)endHoldInTabBar:(UITabBar *)tabBar;
+- (void)cancelInteractiveState;
 - (void)beginDragAtX:(CGFloat)x inTabBar:(UITabBar *)tabBar;
 - (void)updateDragToX:(CGFloat)x velocityX:(CGFloat)vx;
 - (NSInteger)endDragAndSnapInTabBar:(UITabBar *)tabBar;
@@ -2167,6 +2179,7 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
 @interface WCLActionHelper : NSObject <UIGestureRecognizerDelegate>
 + (instancetype)shared;
 - (void)handleTabLongPress:(UILongPressGestureRecognizer *)g;
+- (void)handleTabHold:(UILongPressGestureRecognizer *)g;
 - (void)handleTabPan:(UIPanGestureRecognizer *)g;
 - (void)handleElasticTouchDown:(UIControl *)sender;
 - (void)handleElasticTouchUp:(UIControl *)sender;
@@ -2193,12 +2206,32 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
 - (void)handleTabLongPress:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
+    if ([g.view isKindOfClass:[UITabBar class]]) {
+        WCDFloatingTabBarView *floating = (WCDFloatingTabBarView *)[g.view viewWithTag:kWCDFloatingBarTag];
+        [floating cancelInteractiveState];
+    }
     UIViewController *topVC = wcl_topViewController();
     if (!topVC || ([topVC isKindOfClass:[UINavigationController class]] && [((UINavigationController *)topVC).topViewController isKindOfClass:[WCLGlassSettingsViewController class]])) {
         return;
     }
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[WCLGlassSettingsViewController new]];
     [topVC presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)handleTabHold:(UILongPressGestureRecognizer *)g {
+    if (![g.view isKindOfClass:[UITabBar class]]) return;
+    UITabBar *tabBar = (UITabBar *)g.view;
+    WCDFloatingTabBarView *floating = (WCDFloatingTabBarView *)[tabBar viewWithTag:kWCDFloatingBarTag];
+    if (!floating) return;
+
+    CGPoint pt = [g locationInView:floating];
+    if (g.state == UIGestureRecognizerStateBegan) {
+        [floating beginHoldAtX:pt.x inTabBar:tabBar];
+    } else if (g.state == UIGestureRecognizerStateChanged) {
+        [floating updateHoldAtX:pt.x];
+    } else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled || g.state == UIGestureRecognizerStateFailed) {
+        [floating endHoldInTabBar:tabBar];
+    }
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
@@ -2211,6 +2244,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    if ([gestureRecognizer isKindOfClass:[UILongPressGestureRecognizer class]] &&
+        ((UILongPressGestureRecognizer *)gestureRecognizer).minimumPressDuration < 0.5) {
+        return YES;
+    }
+    if ([otherGestureRecognizer isKindOfClass:[UILongPressGestureRecognizer class]] &&
+        ((UILongPressGestureRecognizer *)otherGestureRecognizer).minimumPressDuration < 0.5) {
+        return YES;
+    }
     return NO;
 }
 
@@ -2283,6 +2324,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         _itemCount = 4;
         _lastBounds = CGRectZero;
         _lastTargetBtnRect = CGRectZero;
+        _appliedBarCompress = -1.0;
 
         _outerGlass = [[WCLLiquidCapsuleView alloc] initWithFrame:CGRectZero];
         _outerGlass.capsuleMode = YES;
@@ -2339,21 +2381,39 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     }
 }
 
+- (void)wcd_applyOuterBarGeometry {
+    if (CGRectIsEmpty(self.bounds)) return;
+    CGFloat c = MAX(-0.15, MIN(1.25, self.barCompressProgress));
+    // 点住/拖动时底栏背景高度缩小 10pt（上下各内收 5pt），保持垂直居中与纯圆胶囊端点
+    CGFloat insetY = 5.0 * c;
+    CGRect barRect = CGRectInset(self.bounds, 0.0, insetY);
+    if (CGRectGetHeight(barRect) < 30.0) {
+        CGFloat midY = CGRectGetMidY(self.bounds);
+        barRect = CGRectMake(0.0, midY - 15.0, CGRectGetWidth(self.bounds), 30.0);
+    }
+    CGFloat radius = CGRectGetHeight(barRect) * 0.5;
+
+    self.outerGlass.frame = barRect;
+    self.outerGlass.maxCornerRadius = radius;
+    [self.outerGlass layoutIfNeeded];
+
+    CGRect borderRect = CGRectInset(barRect, 0.5, 0.5);
+    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:borderRect cornerRadius:MAX(0, radius - 0.5)];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.outerBorderLayer.frame = self.bounds;
+    self.outerBorderLayer.path = borderPath.CGPath;
+    self.outerBorderLayer.lineWidth = 1.0 / MAX([UIScreen mainScreen].scale, 2.0);
+    [CATransaction commit];
+    self.appliedBarCompress = self.barCompressProgress;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (CGRectIsEmpty(self.bounds) || CGRectEqualToRect(self.bounds, self.lastBounds)) return;
     self.lastBounds = self.bounds;
 
-    CGFloat radius = CGRectGetHeight(self.bounds) * 0.5;
-    self.outerGlass.frame = self.bounds;
-    self.outerGlass.maxCornerRadius = radius;
-    [self.outerGlass setNeedsLayout];
-
-    CGRect borderRect = CGRectInset(self.bounds, 0.5, 0.5);
-    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:borderRect cornerRadius:MAX(0, radius - 0.5)];
-    self.outerBorderLayer.frame = self.bounds;
-    self.outerBorderLayer.path = borderPath.CGPath;
-    self.outerBorderLayer.lineWidth = 1.0 / MAX([UIScreen mainScreen].scale, 2.0);
+    [self wcd_applyOuterBarGeometry];
 
     if (!self.isDragging && !self.isAnimatingTransition && !CGRectIsEmpty(self.lastTargetBtnRect)) {
         [self moveIndicatorToButtonRect:self.lastTargetBtnRect index:MAX(0, self.selectedIndex) count:self.itemCount animated:NO];
@@ -2432,8 +2492,41 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         CGFloat dist = fabs(CGRectGetMidX(r) - lensMidX);
         CGFloat raw = MAX(0.0, 1.0 - dist / (slotW * 0.72));
         CGFloat p = raw * raw * (3.0 - 2.0 * raw);
-        CGFloat scale = 1.0 + 0.12 * p;
+        CGFloat scale = 1.0 + 0.18 * p; // 按比例等比放大按钮
         btn.transform = CGAffineTransformMakeScale(scale, scale);
+    }
+}
+
+- (void)wcd_applyHoldScaleToButtonAtX:(CGFloat)x animated:(BOOL)animated {
+    UITabBar *tabBar = self.hostTabBar;
+    if (!tabBar) return;
+    NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
+    if (buttons.count == 0) return;
+
+    UIView *nearestBtn = nil;
+    CGFloat bestDist = CGFLOAT_MAX;
+    for (UIView *btn in buttons) {
+        CGRect r = [btn.superview convertRect:btn.frame toView:self];
+        CGFloat d = fabs(CGRectGetMidX(r) - x);
+        if (d < bestDist) {
+            bestDist = d;
+            nearestBtn = btn;
+        }
+    }
+
+    void (^applyBlock)(void) = ^{
+        for (UIView *btn in buttons) {
+            if (btn == nearestBtn) {
+                btn.transform = CGAffineTransformMakeScale(1.18, 1.18);
+            } else {
+                btn.transform = CGAffineTransformIdentity;
+            }
+        }
+    };
+    if (animated) {
+        [UIView animateWithDuration:0.20 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.5 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:applyBlock completion:nil];
+    } else {
+        applyBlock();
     }
 }
 
@@ -2448,16 +2541,53 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
     };
     if (animated) {
-        [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.75 initialSpringVelocity:0.4 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:resetBlock completion:nil];
+        [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.74 initialSpringVelocity:0.45 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:resetBlock completion:nil];
     } else {
         resetBlock();
     }
+}
+
+- (void)beginHoldAtX:(CGFloat)x inTabBar:(UITabBar *)tabBar {
+    self.hostTabBar = tabBar;
+    self.isHolding = YES;
+    self.targetBarCompress = 1.0;
+    self.lastTickTime = CACurrentMediaTime();
+    [self wcd_startPhysicsLink];
+    if (!self.isDragging) {
+        [self wcd_applyHoldScaleToButtonAtX:x animated:YES];
+    }
+}
+
+- (void)updateHoldAtX:(CGFloat)x {
+    if (!self.isHolding || self.isDragging) return;
+    [self wcd_applyHoldScaleToButtonAtX:x animated:YES];
+}
+
+- (void)endHoldInTabBar:(UITabBar *)tabBar {
+    self.isHolding = NO;
+    if (!self.isDragging && !self.isAnimatingTransition) {
+        self.targetBarCompress = 0.0;
+        self.lastTickTime = CACurrentMediaTime();
+        [self wcd_startPhysicsLink];
+        [self wcd_resetButtonsTransformAnimated:YES];
+    }
+}
+
+- (void)cancelInteractiveState {
+    self.isHolding = NO;
+    self.isDragging = NO;
+    self.targetBarCompress = 0.0;
+    self.lastTickTime = CACurrentMediaTime();
+    [self wcd_startPhysicsLink];
+    [self wcd_resetButtonsTransformAnimated:YES];
 }
 
 - (void)beginDragAtX:(CGFloat)x inTabBar:(UITabBar *)tabBar {
     self.hostTabBar = tabBar;
     self.isDragging = YES;
     self.isAnimatingTransition = NO;
+    self.targetBarCompress = 1.0;
+    self.buttonsRestoredForTransition = NO;
     [self.selectionLens.layer removeAllAnimations];
     self.selectionLens.transform = CGAffineTransformIdentity;
 
@@ -2488,11 +2618,31 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.dragGestureVelX = self.dragGestureVelX * 0.40 + vx * 0.60;
 }
 
+- (BOOL)wcd_stepBarCompressionWithDT:(CGFloat)dt {
+    CGFloat barK = (self.targetBarCompress > self.barCompressProgress) ? 260.0 : 210.0;
+    CGFloat barDamp = (self.targetBarCompress > self.barCompressProgress) ? 22.0 : 17.5;
+    CGFloat barAcc = barK * (self.targetBarCompress - self.barCompressProgress) - barDamp * self.barCompressVel;
+    self.barCompressVel += barAcc * dt;
+    self.barCompressProgress += self.barCompressVel * dt;
+
+    BOOL barSettled = (fabs(self.targetBarCompress - self.barCompressProgress) < 0.004 && fabs(self.barCompressVel) < 0.04);
+    if (barSettled) {
+        self.barCompressProgress = self.targetBarCompress;
+        self.barCompressVel = 0.0;
+    }
+    if (fabs(self.barCompressProgress - self.appliedBarCompress) > 0.002) {
+        [self wcd_applyOuterBarGeometry];
+    }
+    return barSettled;
+}
+
 - (void)wcd_physicsTick:(CADisplayLink *)link {
     CFTimeInterval now = CACurrentMediaTime();
     CGFloat dt = (CGFloat)(now - self.lastTickTime);
     self.lastTickTime = now;
     if (dt <= 0.0001 || dt > 0.05) dt = 1.0 / 60.0;
+
+    BOOL barSettled = [self wcd_stepBarCompressionWithDT:dt];
 
     if (self.isDragging) {
         // 1. 镜片中心弹性追随手指（帧率无关）
@@ -2553,10 +2703,15 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.lensVelX += posAcc * dt;
         self.lensCenterX += self.lensVelX * dt;
 
-        // 检测到达目标（或越过目标点瞬间），触发液滴“融合回弹”负向挤压冲量
+        // 检测到达目标（或越过目标点瞬间），触发液滴“融合回弹”并恢复底栏高度与按钮大小
         if (!self.transitionFusionTriggered && fabs(self.targetCenterX - self.lensCenterX) < 14.0 && self.transitionElapsed > 0.11) {
             self.transitionFusionTriggered = YES;
             self.stretchVel = -5.8; // 负向速度让液滴在到达时收缩微鼓再弹回原状
+        }
+        if (self.transitionFusionTriggered && !self.buttonsRestoredForTransition) {
+            self.buttonsRestoredForTransition = YES;
+            self.targetBarCompress = 0.0;
+            [self wcd_resetButtonsTransformAnimated:YES];
         }
 
         CGFloat targetStretch;
@@ -2583,7 +2738,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
         [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
 
-        // 稳定判定：位置、速度、形变均收敛则停止 DisplayLink 省电
+        // 稳定判定：位置、速度、形变、底栏高度均收敛则停止 DisplayLink 省电
         BOOL posSettled = (fabs(self.targetCenterX - self.lensCenterX) < 0.35 && fabs(self.lensVelX) < 4.0);
         BOOL shapeSettled = (fabs(self.stretchProgress) < 0.008 && fabs(self.stretchVel) < 0.08);
         if ((posSettled && shapeSettled && self.transitionElapsed > 0.25) || self.transitionElapsed > 1.1) {
@@ -2594,16 +2749,26 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
             self.stretchVel = 0.0;
             self.dragHighlightShift = 0.0;
             [self wcd_applyLensGeometryWithStretch:0.0];
-            [self wcd_stopPhysicsLink];
+            if (!self.buttonsRestoredForTransition) {
+                self.buttonsRestoredForTransition = YES;
+                self.targetBarCompress = 0.0;
+                [self wcd_resetButtonsTransformAnimated:YES];
+            }
+            if (barSettled && !self.isHolding) {
+                [self wcd_stopPhysicsLink];
+            }
         }
         return;
     }
 
-    [self wcd_stopPhysicsLink];
+    if (barSettled && !self.isHolding) {
+        [self wcd_stopPhysicsLink];
+    }
 }
 
 - (NSInteger)endDragAndSnapInTabBar:(UITabBar *)tabBar {
     self.isDragging = NO;
+    self.isHolding = NO;
 
     NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
     NSInteger count = buttons.count > 0 ? (NSInteger)buttons.count : MAX(1, self.itemCount);
@@ -2615,7 +2780,12 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
     if (buttons.count > 0) {
         for (NSInteger i = 0; i < (NSInteger)buttons.count; i++) {
-            CGRect r = [buttons[i].superview convertRect:buttons[i].frame toView:self];
+            UIView *btn = buttons[i];
+            CGRect unscaledBounds = CGRectMake(btn.center.x - btn.bounds.size.width * 0.5,
+                                               btn.center.y - btn.bounds.size.height * 0.5,
+                                               btn.bounds.size.width,
+                                               btn.bounds.size.height);
+            CGRect r = [btn.superview convertRect:unscaledBounds toView:self];
             CGFloat d = fabs(CGRectGetMidX(r) - lensMidX);
             if (d < bestDist) {
                 bestDist = d;
@@ -2627,8 +2797,6 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         CGFloat slotW = CGRectGetWidth(self.bounds) / (CGFloat)count;
         nearestIdx = MAX(0, MIN(count - 1, (NSInteger)floor(lensMidX / MAX(1.0, slotW))));
     }
-
-    [self wcd_resetButtonsTransformAnimated:YES];
 
     CGFloat pad = 4.0;
     CGFloat innerMinX = pad;
@@ -2643,14 +2811,18 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.itemCount = count;
     self.lastTargetBtnRect = nearestRect;
 
-    // 衔接松手时的当前位置与速度，进入融合回弹动画（稍微越过再弹回）
+    // 衔接松手时的当前位置与速度，滑动到位后再恢复底栏高度与按钮大小
     self.targetCenterX = targetCenterX;
     self.transitionTotalDist = fabs(targetCenterX - self.lensCenterX);
     self.transitionDir = (targetCenterX >= self.lensCenterX) ? 1.0 : -1.0;
     self.transitionElapsed = 0.08; // 跳过起跳前摇，直接滑行吸附并融合回弹
     self.transitionFusionTriggered = (self.transitionTotalDist < 12.0);
+    self.buttonsRestoredForTransition = NO;
     if (self.transitionFusionTriggered) {
         self.stretchVel = -4.2;
+        self.buttonsRestoredForTransition = YES;
+        self.targetBarCompress = 0.0;
+        [self wcd_resetButtonsTransformAnimated:YES];
     } else if (fabs(self.lensVelX) < 180.0) {
         self.lensVelX = self.transitionDir * 240.0;
     }
@@ -2718,7 +2890,9 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         [self wcd_startPhysicsLink];
     } else {
         self.isAnimatingTransition = NO;
-        [self wcd_stopPhysicsLink];
+        if (!self.isHolding && fabs(self.targetBarCompress - self.barCompressProgress) < 0.004) {
+            [self wcd_stopPhysicsLink];
+        }
         self.lensCenterX = targetCenterX;
         self.targetCenterX = targetCenterX;
         self.lensVelX = 0.0;
@@ -2843,6 +3017,14 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
         lp.minimumPressDuration = 1.2;
         [self addGestureRecognizer:lp];
 
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:[WCLActionHelper shared] action:@selector(handleTabHold:)];
+        hold.minimumPressDuration = 0.06;
+        hold.allowableMovement = 1000.0;
+        hold.cancelsTouchesInView = NO;
+        hold.delaysTouchesBegan = NO;
+        hold.delegate = [WCLActionHelper shared];
+        [self addGestureRecognizer:hold];
+
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:[WCLActionHelper shared] action:@selector(handleTabPan:)];
         pan.delegate = [WCLActionHelper shared];
         pan.maximumNumberOfTouches = 1;
@@ -2891,7 +3073,11 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
 
     CGRect itemUnion = CGRectNull;
     for (UIView *btn in activeButtons) {
-        CGRect r = [btn.superview convertRect:btn.frame toView:self];
+        CGRect unscaled = CGRectMake(btn.center.x - btn.bounds.size.width * 0.5,
+                                     btn.center.y - btn.bounds.size.height * 0.5,
+                                     btn.bounds.size.width,
+                                     btn.bounds.size.height);
+        CGRect r = [btn.superview convertRect:unscaled toView:self];
         itemUnion = CGRectIsNull(itemUnion) ? r : CGRectUnion(itemUnion, r);
     }
 
