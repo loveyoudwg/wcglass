@@ -848,10 +848,10 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
     CGFloat hy = H * 0.5;
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
-    // 晶莹窄边折射带（边缘约 20% 折弯背景纹理，中央清透无马赛克）
-    CGFloat bevel = MIN(MIN(hx, hy) * 0.22, MAX(9.0, R * 0.42));
-    CGFloat maxShiftPx = 14.0 * qStrength;
-    CGFloat centerMag = 0.03 * qStrength;
+    // 晶莹厚透镜边缘折射带（边缘 28% 强折弯底层图标，中央清透微放大）
+    CGFloat bevel = MIN(MIN(hx, hy) * 0.28, MAX(11.0, R * 0.50));
+    CGFloat maxShiftPx = 22.0 * qStrength;
+    CGFloat centerMag = 0.05 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
@@ -2405,7 +2405,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 - (CGFloat)wcd_basePillWidth {
     CGFloat pad = 4.0;
     CGFloat slotW = (CGRectGetWidth(self.bounds) - pad * 2.0) / MAX(1, self.itemCount);
-    return MIN(68.0, slotW);
+    return MAX(76.0, MIN(92.0, slotW * 0.96));
 }
 
 - (CGFloat)wcd_basePillHeight {
@@ -2413,83 +2413,50 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 构造底栏局部变矮（高斯收腰）路径：滑块所在位置底栏变矮，其他位置高度不变
+// 保持底栏为平直标准胶囊（不收腰变形），让放大镜片自然上下浮出于底栏之外
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
-    CGFloat W = CGRectGetWidth(self.bounds);
-    CGFloat H = CGRectGetHeight(self.bounds);
-    CGFloat R = H * 0.5;
-    CGFloat act = MAX(0.0, MIN(1.25, self.activeProgress));
-
+    CGFloat R = CGRectGetHeight(self.bounds) * 0.5;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (act <= 0.004 || W <= H + 4.0) {
-        UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
-        UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
-        self.outerMaskLayer.path = fullPath.CGPath;
-        self.outerBorderLayer.path = borderPath.CGPath;
-        [CATransaction commit];
-        return;
-    }
-
-    // 局部最大单侧收腰深度（上下各收 6.5pt，总高度局部变矮 13pt）
-    CGFloat maxPinch = 6.5 * act;
-    CGFloat sigma = MAX(30.0, lensW * 0.50);
-    CGFloat cx = self.lensCenterX;
-    CGFloat xStart = R;
-    CGFloat xEnd = W - R;
-    const int steps = 48;
-
-    CGFloat (^pinchAtX)(CGFloat) = ^CGFloat(CGFloat x) {
-        CGFloat d = (x - cx) / sigma;
-        // 靠近左右圆弧端点处平滑衰减，防止端点出现折角
-        CGFloat edgeFade = 1.0;
-        CGFloat distL = x - xStart;
-        CGFloat distR = xEnd - x;
-        if (distL < 14.0) edgeFade *= MAX(0.0, distL / 14.0);
-        if (distR < 14.0) edgeFade *= MAX(0.0, distR / 14.0);
-        return maxPinch * exp(-0.5 * d * d) * edgeFade;
-    };
-
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    // 1. 左半圆（从底部切点顺时针到顶部切点）
-    [path addArcWithCenter:CGPointMake(R, R) radius:R startAngle:M_PI_2 endAngle:(M_PI * 1.5) clockwise:YES];
-    // 2. 上边沿（从左到右，滑块位置平滑下凹）
-    for (int i = 1; i <= steps; i++) {
-        CGFloat x = xStart + (xEnd - xStart) * ((CGFloat)i / (CGFloat)steps);
-        CGFloat y = pinchAtX(x);
-        [path addLineToPoint:CGPointMake(x, y)];
-    }
-    // 3. 右半圆（从顶部切点顺时针到底部切点）
-    [path addArcWithCenter:CGPointMake(W - R, R) radius:R startAngle:(M_PI * 1.5) endAngle:M_PI_2 clockwise:YES];
-    // 4. 下边沿（从右到左，滑块位置平滑上凹）
-    for (int i = steps - 1; i >= 0; i--) {
-        CGFloat x = xStart + (xEnd - xStart) * ((CGFloat)i / (CGFloat)steps);
-        CGFloat y = H - pinchAtX(x);
-        [path addLineToPoint:CGPointMake(x, y)];
-    }
-    [path closePath];
-
-    self.outerMaskLayer.path = path.CGPath;
-    self.outerBorderLayer.path = path.CGPath;
+    UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
+    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
+    self.outerMaskLayer.path = fullPath.CGPath;
+    self.outerBorderLayer.path = borderPath.CGPath;
     [CATransaction commit];
 }
 
 // 将当前物理状态 (lensCenterX, activeProgress, dragHighlightShift) 同步渲染到镜片图层
-// 点击/拖动时滑块按比例放大（上下略超出底栏），同时滑块所在位置的底栏背景局部变矮
+// 激活态（按住/拖动/切换）：镜片浮到图标最顶层等比例放大并实时折射底层图标与文字，还原图二水滴透镜效果
 - (void)wcd_applyLensGeometryWithStretch:(CGFloat)stretch {
     if (CGRectIsEmpty(self.bounds)) return;
     CGFloat pad = 4.0;
     CGFloat baseW = [self wcd_basePillWidth];
     CGFloat baseH = [self wcd_basePillHeight];
 
-    // 等比例放大：激活态放大约 1.28x，到达融合回弹时带微弹性
-    CGFloat scale = 1.0 + 0.28 * MAX(-0.08, self.activeProgress);
+    CGFloat act = MAX(-0.08, self.activeProgress);
+    BOOL isFloatingLens = (act > 0.04 || self.isDragging || self.isPressing || self.isAnimatingTransition);
+
+    // 激活时把镜片提到 UITabBar 最顶层（图标之上）以实时折射底层图标；静息时放回底栏内不遮挡文字
+    UITabBar *tabBar = self.hostTabBar ?: ([self.superview isKindOfClass:[UITabBar class]] ? (UITabBar *)self.superview : nil);
+    if (isFloatingLens && tabBar) {
+        if (self.selectionLens.superview != tabBar) {
+            [tabBar addSubview:self.selectionLens];
+        }
+        [tabBar bringSubviewToFront:self.selectionLens];
+    } else if (!isFloatingLens) {
+        if (self.selectionLens.superview != self) {
+            [self addSubview:self.selectionLens];
+        }
+    }
+
+    // 等比例放大：激活态放大约 1.32x（宽椭圆大水滴，上下自然突出底栏）
+    CGFloat scale = 1.0 + 0.32 * act;
     CGFloat curW = baseW * scale;
     CGFloat curH = baseH * scale;
 
-    CGFloat innerMinX = pad - 4.0 * MAX(0.0, self.activeProgress);
-    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + 4.0 * MAX(0.0, self.activeProgress);
+    CGFloat innerMinX = pad - 6.0 * MAX(0.0, act);
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + 6.0 * MAX(0.0, act);
     curW = MIN(curW, innerMaxX - innerMinX);
 
     CGFloat curX = self.lensCenterX - curW * 0.5;
@@ -2501,6 +2468,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     CGRect lensFrame = (self.selectionLens.superview && self.selectionLens.superview != self)
         ? [self convertRect:localRect toView:self.selectionLens.superview]
         : localRect;
+
+    // 激活态镜片全透明无雾（0.03~0.05），静息态柔和半透底色
+    BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    UIColor *lensTint = isFloatingLens
+        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.05] : [UIColor colorWithWhite:1.0 alpha:0.04])
+        : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.06]);
+    self.selectionLens.glassTintColor = lensTint;
+    self.selectionLens.refractionNorm = isFloatingLens ? 0.95 : 0.65;
 
     self.selectionLens.transform = CGAffineTransformIdentity;
     self.selectionLens.maxCornerRadius = curH * 0.5;
@@ -3045,9 +3020,13 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     if (self.subviews.firstObject != floatingView) {
         [self sendSubviewToBack:floatingView];
     }
-    // 镜片保持在 floatingView 内部（位于底栏玻璃之上、图标文字之下），彻底避免底层文字与图标被折射成马赛克
-    if (floatingView.selectionLens.superview != floatingView) {
-        [floatingView addSubview:floatingView.selectionLens];
+    // 仅在静息态将镜片放回 floatingView 内部；激活态保留在 tabBar 顶层以折射底层图标
+    if (!floatingView.isDragging && !floatingView.isPressing && !floatingView.isAnimatingTransition && floatingView.activeProgress <= 0.04) {
+        if (floatingView.selectionLens.superview != floatingView) {
+            [floatingView addSubview:floatingView.selectionLens];
+        }
+    } else if (floatingView.selectionLens.superview == self) {
+        [self bringSubviewToFront:floatingView.selectionLens];
     }
 
     if (!floatingView.isDragging && !floatingView.isAnimatingTransition) {
