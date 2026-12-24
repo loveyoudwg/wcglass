@@ -2516,22 +2516,54 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     }
 }
 
-- (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
-    // 保持镜片极高通透度（不再覆盖为发白底色），仅对底层图标做轻微跟随放大
+- (void)wcd_switchTabImmediatelyToIndex:(NSInteger)targetIdx inTabBar:(UITabBar *)tabBar {
+    if (!tabBar || targetIdx < 0 || targetIdx >= (NSInteger)tabBar.items.count) return;
+    if (self.selectedIndex == targetIdx) return;
+    self.selectedIndex = targetIdx;
 
+    UITabBarController *tbc = wcd_findTabBarController(tabBar);
+    if (tbc && tbc.selectedIndex != (NSUInteger)targetIdx) {
+        tbc.selectedIndex = (NSUInteger)targetIdx;
+    } else if (tabBar.delegate && [tabBar.delegate respondsToSelector:@selector(tabBar:didSelectItem:)]) {
+        UITabBarItem *item = tabBar.items[targetIdx];
+        if (tabBar.selectedItem != item) {
+            tabBar.selectedItem = item;
+            [tabBar.delegate tabBar:tabBar didSelectItem:item];
+        }
+    }
+}
+
+- (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
+    // 保持镜片极高通透度，图标跟随放大水滴同步变大，并在滑到对应 Tab 中心区域时立即切换页面
     UITabBar *tabBar = self.hostTabBar;
     if (!tabBar) return;
     NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
     if (buttons.count == 0) return;
 
+    CGFloat act = MAX(0.0, MIN(1.20, self.activeProgress));
     CGFloat slotW = MAX(48.0, CGRectGetWidth(self.bounds) / (CGFloat)buttons.count);
-    for (UIView *btn in buttons) {
+
+    NSInteger nearestIdx = self.selectedIndex;
+    CGFloat bestDist = CGFLOAT_MAX;
+
+    for (NSInteger i = 0; i < (NSInteger)buttons.count; i++) {
+        UIView *btn = buttons[i];
         CGRect r = [btn.superview convertRect:btn.frame toView:self];
-        CGFloat dist = fabs(CGRectGetMidX(r) - lensMidX);
-        CGFloat raw = MAX(0.0, 1.0 - dist / (slotW * 0.72));
+        CGFloat d = fabs(CGRectGetMidX(r) - lensMidX);
+        if (d < bestDist) {
+            bestDist = d;
+            nearestIdx = i;
+        }
+        CGFloat raw = MAX(0.0, 1.0 - d / (slotW * 0.68));
         CGFloat p = raw * raw * (3.0 - 2.0 * raw);
-        CGFloat scale = 1.0 + 0.12 * p;
+        // 滑块放大多少（1.0 -> 1.36），正下方图标同步跟放大（最高约 1.32x）
+        CGFloat scale = 1.0 + (0.32 * act) * p;
         btn.transform = CGAffineTransformMakeScale(scale, scale);
+    }
+
+    // 拖动过程中滑块滑到某个 Tab 上，不等松手立即切换页面
+    if (self.isDragging && nearestIdx >= 0 && nearestIdx != self.selectedIndex) {
+        [self wcd_switchTabImmediatelyToIndex:nearestIdx inTabBar:tabBar];
     }
 }
 
@@ -2694,8 +2726,9 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         return;
     }
 
-    // 处理纯按住/松手时的等比例放大与底栏局部变矮回弹
+    // 处理纯按住/松手时的等比例放大与底栏局部变矮回弹，同时图标跟随滑块同步缩放
     [self wcd_applyLensGeometryWithStretch:0.0];
+    [self wcd_applyHoverScaleToButtonsAtLensX:self.lensCenterX];
     if (!self.isPressing && fabs(self.activeProgress) < 0.005 && fabs(self.activeVel) < 0.05) {
         self.activeProgress = 0.0;
         self.activeVel = 0.0;
