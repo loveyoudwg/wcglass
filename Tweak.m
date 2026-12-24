@@ -4329,6 +4329,12 @@ static void wcl_clearGrowTextNativeBgRecursive(UIView *v, CGFloat refW, CGFloat 
     wcl_setBgClearedByUs(v, clear);
     wcl_clearLayersInView(v, refW, refH, NO, clear);
     wcl_setInputVisualState(v, clear);
+    if (clear) {
+        for (CALayer *sl in [v.layer.sublayers copy]) {
+            if ([sl.delegate isKindOfClass:[UIView class]]) continue;
+            if (sl.borderWidth > 0.0) sl.borderWidth = 0.0;
+        }
+    }
     for (UIView *sub in [v.subviews copy]) {
         if (sub.tag == kWCLInputGlassTag || sub.tag == kWCLChatBtnTag) continue;
         wcl_clearGrowTextNativeBgRecursive(sub, refW, refH, depth + 1, clear);
@@ -4396,13 +4402,19 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
         // 清理与输入框重叠的同级原生底图/边框视图（防止两行时错位形成双层气泡）
         for (UIView *sib in parent.subviews) {
             if (sib == self || sib.tag == kWCLInputGlassTag || sib.tag == kWCLChatBtnTag) continue;
-            if ([sib isKindOfClass:[UIControl class]] || [sib isKindOfClass:[UILabel class]]) continue;
+            if ([sib isKindOfClass:[UILabel class]]) continue;
             if (CGRectIntersectsRect(sib.frame, self.frame) &&
                 CGRectGetWidth(sib.frame) >= CGRectGetWidth(self.bounds) * 0.70 &&
-                CGRectGetWidth(sib.frame) <= CGRectGetWidth(self.bounds) + 32.0 &&
+                CGRectGetWidth(sib.frame) <= CGRectGetWidth(self.bounds) + 40.0 &&
                 CGRectGetHeight(sib.frame) >= 24.0 && CGRectGetHeight(sib.frame) <= 140.0) {
                 if ([sib isKindOfClass:[UIImageView class]]) {
                     wcl_markNativeBubbleImageView((UIImageView *)sib, YES);
+                } else if ([sib isKindOfClass:[UIControl class]]) {
+                    // 仅清理与输入框重叠且隐藏在底下的宽按钮（如语音条残留边框），不影响左右小图标按钮
+                    wcl_setBgClearedByUs(sib, YES);
+                    wcl_setInputVisualState(sib, YES);
+                    UIView *btnGlass = [sib viewWithTag:kWCLChatBtnTag];
+                    if (btnGlass) btnGlass.hidden = YES;
                 } else if (sib.subviews.count == 0) {
                     wcl_setBgClearedByUs(sib, YES);
                     wcl_setInputVisualState(sib, YES);
@@ -4430,6 +4442,16 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
         [glass layoutIfNeeded];
     }
     if (self.subviews.firstObject != glass) [self sendSubviewToBack:glass];
+    __weak UIView *weakSelf = self;
+    __weak WCLLiquidCapsuleView *weakGlass = glass;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!weakSelf || !weakGlass || weakGlass.hidden) return;
+        if (!CGRectEqualToRect(weakGlass.frame, weakSelf.bounds)) {
+            weakGlass.frame = weakSelf.bounds;
+            [weakGlass setNeedsLayout];
+            [weakGlass layoutIfNeeded];
+        }
+    });
 }
 
 static void wcl_processSearchBar(UIView *searchBar) {
