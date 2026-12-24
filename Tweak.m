@@ -1202,13 +1202,12 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 }
 
 - (void)syncWithGlobalParams:(UIColor *)tintColor {
-    BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
-    BOOL chatGlass = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLVoiceTransGlassTag || self.tag == kWCLChatBtnTag);
+    BOOL chatGlass = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLVoiceTransGlassTag || self.tag == kWCLInputGlassTag || self.tag == kWCLChatBtnTag);
     CGFloat norm = wcl_normalizedRefraction();
     self.refractionNorm = chatGlass ? MAX(0.60, norm) : MAX(0.50, norm);
     self.blurRadius = MAX(0.0, gPrefs.blurRadius);
     self.transparentMode = gPrefs.transparentMode;
-    self.meshEnabled = isInputGlass ? NO : (gPrefs.meshEnabled || chatGlass);
+    self.meshEnabled = (gPrefs.meshEnabled || chatGlass);
     self.glassTintColor = tintColor;
     if (fabs(self.refractionNorm - self.appliedRefract) > 0.005) {
         [self refreshOpticalLayers];
@@ -1243,12 +1242,10 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.cornerGlossLayer.shadowOpacity = (float)MIN(1.0, (dark ? 0.55 : 0.95) * r);
     self.cornerGlossLayer.shadowRadius = 3.0;
 
-    // 基础极细玻璃轮廓
+    // 基础极细玻璃轮廓（输入框交由 135° 高光边单独绘制，避免与 clipLayer 边框叠成双层）
     if (self.tag == kWCLInputGlassTag) {
-        self.clipLayer.borderColor = dark
-            ? [UIColor colorWithWhite:1.0 alpha:0.24].CGColor
-            : [UIColor colorWithWhite:1.0 alpha:0.62].CGColor;
-        self.clipLayer.borderWidth = 1.0 / scale;
+        self.clipLayer.borderColor = [UIColor clearColor].CGColor;
+        self.clipLayer.borderWidth = 0.0;
     } else if (self.lensClearCenterMode) {
         self.clipLayer.borderColor = dark
             ? [UIColor colorWithWhite:1.0 alpha:0.28].CGColor
@@ -1471,7 +1468,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
         self.cornerGlossLayer.frame = self.clipLayer.bounds;
         self.directionalGlossLayer.frame = self.clipLayer.bounds;
-        self.cornerGlossLayer.hidden = (!showTopGloss || isInputGlass);
+        self.cornerGlossLayer.hidden = !showTopGloss;
         CGFloat w = CGRectGetWidth(self.clipLayer.bounds);
         CGFloat arcR = MAX(4.0, radius - 2.5);
         UIBezierPath *glossPath = [UIBezierPath bezierPath];
@@ -1495,27 +1492,31 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         }
         self.cornerGlossLayer.path = glossPath.CGPath;
 
-        // 135° 厚透镜边缘高光环 + 棱镜色散内环（输入框强制单层边框，避免两行时圆角曲线差异产生双层边）
+        // 135° 厚透镜边缘高光环 + 棱镜色散内环（输入框仅保留单层 135° 高光边，隐藏内圈色散环以防双层）
         CGRect rimBounds = self.clipLayer.bounds;
         self.rimHighlightLayer.frame = rimBounds;
         self.rimHighlightMask.frame = rimBounds;
         self.chromaticRimLayer.frame = rimBounds;
         self.chromaticRimMask.frame = rimBounds;
-        self.rimHighlightLayer.hidden = isInputGlass;
+        self.rimHighlightLayer.hidden = NO;
         self.chromaticRimLayer.hidden = isInputGlass;
         CGFloat rimR = (corners == 0) ? 0.0 : radius;
-        if (!isInputGlass && CGRectGetWidth(rimBounds) > 4.0 && CGRectGetHeight(rimBounds) > 4.0) {
-            CGFloat rimLineW = self.lensClearCenterMode ? 1.5 : 1.15;
+        if (CGRectGetWidth(rimBounds) > 4.0 && CGRectGetHeight(rimBounds) > 4.0) {
+            CGFloat rimLineW = (self.lensClearCenterMode || isInputGlass) ? 1.4 : 1.15;
             UIBezierPath *rimPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rimBounds, rimLineW * 0.5, rimLineW * 0.5)
                                                                cornerRadius:MAX(0.0, rimR - rimLineW * 0.5)];
             self.rimHighlightMask.lineWidth = rimLineW;
             self.rimHighlightMask.path = rimPath.CGPath;
 
-            CGFloat abInset = rimLineW + 0.6;
-            UIBezierPath *abPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rimBounds, abInset, abInset)
-                                                              cornerRadius:MAX(0.0, rimR - abInset)];
-            self.chromaticRimMask.lineWidth = 0.85;
-            self.chromaticRimMask.path = abPath.CGPath;
+            if (isInputGlass) {
+                self.chromaticRimMask.path = nil;
+            } else {
+                CGFloat abInset = rimLineW + 0.6;
+                UIBezierPath *abPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rimBounds, abInset, abInset)
+                                                                  cornerRadius:MAX(0.0, rimR - abInset)];
+                self.chromaticRimMask.lineWidth = 0.85;
+                self.chromaticRimMask.path = abPath.CGPath;
+            }
         } else {
             self.rimHighlightMask.path = nil;
             self.chromaticRimMask.path = nil;
