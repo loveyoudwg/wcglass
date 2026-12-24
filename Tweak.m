@@ -1212,7 +1212,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.refractionNorm = chatGlass ? MAX(0.68, norm) : MAX(0.50, norm);
     self.blurRadius = MAX(0.0, gPrefs.blurRadius);
     self.transparentMode = gPrefs.transparentMode;
-    self.meshEnabled = isInputGlass ? NO : (gPrefs.meshEnabled || chatGlass);
+    self.meshEnabled = (gPrefs.meshEnabled || chatGlass);
     self.glassTintColor = tintColor;
     if (fabs(self.refractionNorm - self.appliedRefract) > 0.005) {
         [self refreshOpticalLayers];
@@ -1252,11 +1252,8 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.cornerGlossLayer.shadowOpacity = (float)MIN(1.0, (dark ? 0.55 : 0.95) * r);
     self.cornerGlossLayer.shadowRadius = 3.0;
 
-    // 基础极细玻璃轮廓（输入框交由 135° 高光边单独绘制，避免与 clipLayer 边框叠成双层）
-    if (self.tag == kWCLInputGlassTag) {
-        self.clipLayer.borderColor = [UIColor clearColor].CGColor;
-        self.clipLayer.borderWidth = 0.0;
-    } else if (self.lensClearCenterMode) {
+    // 基础极细玻璃轮廓
+    if (self.lensClearCenterMode) {
         self.clipLayer.borderColor = dark
             ? [UIColor colorWithWhite:1.0 alpha:0.28].CGColor
             : [UIColor colorWithWhite:1.0 alpha:0.65].CGColor;
@@ -1475,10 +1472,10 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.bottomShadeLayer.hidden = !showBottomShade;
 
         // 仅在完整气泡或长消息上段绘制顶部左右月牙高光
-        BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
+        BOOL isInputGlass = NO;
         self.cornerGlossLayer.frame = self.clipLayer.bounds;
         self.directionalGlossLayer.frame = self.clipLayer.bounds;
-        self.cornerGlossLayer.hidden = (!showTopGloss || isInputGlass);
+        self.cornerGlossLayer.hidden = !showTopGloss;
         CGFloat w = CGRectGetWidth(self.clipLayer.bounds);
         CGFloat arcR = MAX(4.0, radius - 2.5);
         UIBezierPath *glossPath = [UIBezierPath bezierPath];
@@ -4637,11 +4634,19 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
         glass.capsuleMode = YES;
         glass.maxCornerRadius = 22.0;
         glass.enableShadow = YES;
+        glass.lensClearCenterMode = YES;
         [self insertSubview:glass atIndex:0];
     }
     if (glass.hidden) glass.hidden = NO;
 
-    [glass syncWithGlobalParams:wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, wcl_chromeGlassAlpha())];
+    glass.lensClearCenterMode = YES;
+    UIColor *inputCrystalTint = wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, 0.08);
+    [glass syncWithGlobalParams:inputCrystalTint];
+    glass.refractionNorm = 0.85;
+    glass.blurRadius = 0.0;
+    glass.transparentMode = YES;
+    glass.meshEnabled = YES;
+    [glass applyBackdropEffectsIfNeeded];
     CGRect target = self.bounds;
     if (!CGRectEqualToRect(glass.frame, target)) {
         glass.frame = target;
@@ -5385,12 +5390,15 @@ static void wcl_updateVoiceTransGlass(UIView *cellView, UIView *voiceBgImg, CGRe
     wcl_removeVoiceTransGlasses(cellView, glass, 0);
 
     if (glass.hidden) glass.hidden = NO;
+    glass.lensClearCenterMode = YES;
+    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, gPrefs.bubbleBgAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.72, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(1.2, MIN(4.0, gPrefs.blurRadius));
+    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
+    glass.blurRadius = 0.0;
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = 20.0;
     glass.segmentMode = WCLBubbleSegmentSingle;
@@ -5505,12 +5513,15 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     }
     if (glass.hidden) glass.hidden = NO;
 
+    glass.lensClearCenterMode = YES;
+    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, gPrefs.bubbleBgAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.72, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(1.2, MIN(4.0, gPrefs.blurRadius));
+    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
+    glass.blurRadius = 0.0;
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = isPay ? 22.0 : 20.0;
     [glass applyBackdropEffectsIfNeeded];
