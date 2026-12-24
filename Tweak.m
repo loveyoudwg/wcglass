@@ -1202,12 +1202,13 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 }
 
 - (void)syncWithGlobalParams:(UIColor *)tintColor {
-    BOOL chatGlass = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLVoiceTransGlassTag || self.tag == kWCLInputGlassTag || self.tag == kWCLChatBtnTag);
+    BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
+    BOOL chatGlass = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLVoiceTransGlassTag || isInputGlass || self.tag == kWCLChatBtnTag);
     CGFloat norm = wcl_normalizedRefraction();
-    self.refractionNorm = chatGlass ? MAX(0.60, norm) : MAX(0.50, norm);
+    self.refractionNorm = chatGlass ? MAX(0.68, norm) : MAX(0.50, norm);
     self.blurRadius = MAX(0.0, gPrefs.blurRadius);
     self.transparentMode = gPrefs.transparentMode;
-    self.meshEnabled = (gPrefs.meshEnabled || chatGlass);
+    self.meshEnabled = isInputGlass ? NO : (gPrefs.meshEnabled || chatGlass);
     self.glassTintColor = tintColor;
     if (fabs(self.refractionNorm - self.appliedRefract) > 0.005) {
         [self refreshOpticalLayers];
@@ -1220,8 +1221,9 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     CGFloat scale = MAX([UIScreen mainScreen].scale, 2.0);
 
-    CGFloat topAlpha = (dark ? 0.10 : 0.22) * r;
-    CGFloat botShade = (dark ? 0.16 : 0.06);
+    BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
+    CGFloat topAlpha = (dark ? (isInputGlass ? 0.16 : 0.10) : (isInputGlass ? 0.30 : 0.22)) * r;
+    CGFloat botShade = (dark ? (isInputGlass ? 0.22 : 0.16) : (isInputGlass ? 0.09 : 0.06));
     CGFloat arcAlpha = (dark ? 0.42 : 0.82) * r;
 
     [CATransaction begin];
@@ -1468,7 +1470,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
         self.cornerGlossLayer.frame = self.clipLayer.bounds;
         self.directionalGlossLayer.frame = self.clipLayer.bounds;
-        self.cornerGlossLayer.hidden = !showTopGloss;
+        self.cornerGlossLayer.hidden = (!showTopGloss || isInputGlass);
         CGFloat w = CGRectGetWidth(self.clipLayer.bounds);
         CGFloat arcR = MAX(4.0, radius - 2.5);
         UIBezierPath *glossPath = [UIBezierPath bezierPath];
