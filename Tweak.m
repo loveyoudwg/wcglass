@@ -2421,7 +2421,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 仅在滑块滑动的位置对悬浮底栏做局部内缩（高斯收腰），其他位置保持原样
+// 悬浮底栏整体大小保持不变；仅在滑块所在位置做上下局部内缩（左右两端与其余底栏保持平直原样，无波浪弯曲）
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
     CGFloat W = CGRectGetWidth(self.bounds);
@@ -2440,47 +2440,41 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.outerMaskLayer.frame = self.outerGlass.bounds;
     self.outerBorderLayer.frame = self.bounds;
 
-    if (act <= 0.004 || W <= H + 4.0) {
-        UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
-        UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
-        self.outerMaskLayer.path = fullPath.CGPath;
+    UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
+    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
+    self.outerMaskLayer.path = fullPath.CGPath;
+    self.outerBorderLayer.path = borderPath.CGPath;
+
+    // 仅在滑块处叠加局部上下内缩收腰遮罩（参考图：底栏整体不变，滑块位置上下收窄）
+    CAShapeLayer *localPinchMask = (CAShapeLayer *)[self.outerGlass.layer valueForKey:@"wcd_localPinchMask"];
+    if (!localPinchMask) {
+        localPinchMask = [CAShapeLayer layer];
+        localPinchMask.fillRule = kCAFillRuleEvenOdd;
+        [self.outerGlass.layer setValue:localPinchMask forKey:@"wcd_localPinchMask"];
+    }
+    if (act <= 0.01) {
+        self.outerGlass.layer.mask = self.outerMaskLayer;
         self.outerBorderLayer.path = borderPath.CGPath;
-        [CATransaction commit];
-        return;
+    } else {
+        CGFloat halfLensW = MAX(32.0, lensW * 0.52);
+        CGFloat cx = MAX(R + halfLensW * 0.5, MIN(W - R - halfLensW * 0.5, self.lensCenterX));
+        CGFloat pinchY = 7.0 * act;
+
+        UIBezierPath *topTrim = [UIBezierPath bezierPathWithRect:CGRectMake(cx - halfLensW * 0.78, 0, halfLensW * 1.56, pinchY)];
+        UIBezierPath *botTrim = [UIBezierPath bezierPathWithRect:CGRectMake(cx - halfLensW * 0.78, H - pinchY, halfLensW * 1.56, pinchY)];
+
+        UIBezierPath *barKeep = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
+        [barKeep appendPath:topTrim];
+        [barKeep appendPath:botTrim];
+        localPinchMask.frame = self.outerGlass.bounds;
+        localPinchMask.path = barKeep.CGPath;
+        self.outerGlass.layer.mask = localPinchMask;
+
+        UIBezierPath *bKeep = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
+        [bKeep appendPath:topTrim];
+        [bKeep appendPath:botTrim];
+        self.outerBorderLayer.path = bKeep.CGPath;
     }
-
-    CGFloat maxPinch = 6.5 * act;
-    CGFloat sigma = MAX(26.0, lensW * 0.40);
-    CGFloat cx = self.lensCenterX;
-    CGFloat xStart = R;
-    CGFloat xEnd = W - R;
-    const int steps = 56;
-
-    CGFloat (^pinchAtX)(CGFloat) = ^CGFloat(CGFloat x) {
-        CGFloat d = (x - cx) / sigma;
-        CGFloat edgeFade = 1.0;
-        CGFloat distL = x - xStart;
-        CGFloat distR = xEnd - x;
-        if (distL < 16.0) edgeFade *= MAX(0.0, distL / 16.0);
-        if (distR < 16.0) edgeFade *= MAX(0.0, distR / 16.0);
-        return maxPinch * exp(-0.5 * d * d) * edgeFade;
-    };
-
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    [path addArcWithCenter:CGPointMake(R, R) radius:R startAngle:M_PI_2 endAngle:(M_PI * 1.5) clockwise:YES];
-    for (int i = 1; i <= steps; i++) {
-        CGFloat x = xStart + (xEnd - xStart) * ((CGFloat)i / (CGFloat)steps);
-        [path addLineToPoint:CGPointMake(x, pinchAtX(x))];
-    }
-    [path addArcWithCenter:CGPointMake(W - R, R) radius:R startAngle:(M_PI * 1.5) endAngle:M_PI_2 clockwise:YES];
-    for (int i = steps - 1; i >= 0; i--) {
-        CGFloat x = xStart + (xEnd - xStart) * ((CGFloat)i / (CGFloat)steps);
-        [path addLineToPoint:CGPointMake(x, H - pinchAtX(x))];
-    }
-    [path closePath];
-
-    self.outerMaskLayer.path = path.CGPath;
-    self.outerBorderLayer.path = path.CGPath;
     [CATransaction commit];
 }
 
