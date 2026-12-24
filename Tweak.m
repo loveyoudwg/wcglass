@@ -2413,15 +2413,29 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 保持底栏为平直标准胶囊（不收腰变形），让放大镜片自然上下浮出于底栏之外
+// 激活时将底层悬浮底栏平滑等比微缩变矮（保持笔直标准胶囊形态，不做哑铃凹腰），与放大浮出的镜片形成鲜明层次感
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
-    CGFloat R = CGRectGetHeight(self.bounds) * 0.5;
+    CGFloat act = MAX(0.0, MIN(1.20, self.activeProgress));
+    CGFloat insetX = 3.0 * act;
+    CGFloat insetY = 4.5 * act;
+    CGRect shrunkRect = CGRectInset(self.bounds, insetX, insetY);
+    if (CGRectGetWidth(shrunkRect) < 20.0 || CGRectGetHeight(shrunkRect) < 20.0) {
+        shrunkRect = self.bounds;
+    }
+    CGFloat R = CGRectGetHeight(shrunkRect) * 0.5;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
-    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
+    self.outerGlass.frame = shrunkRect;
+    self.outerGlass.maxCornerRadius = R;
+    [self.outerGlass setNeedsLayout];
+
+    self.outerMaskLayer.frame = self.outerGlass.bounds;
+    UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.outerGlass.bounds cornerRadius:R];
     self.outerMaskLayer.path = fullPath.CGPath;
+
+    self.outerBorderLayer.frame = self.bounds;
+    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(shrunkRect, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
     self.outerBorderLayer.path = borderPath.CGPath;
     [CATransaction commit];
 }
@@ -2450,8 +2464,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
     }
 
-    // 等比例放大：激活态放大约 1.32x（宽椭圆大水滴，上下自然突出底栏）
-    CGFloat scale = 1.0 + 0.32 * act;
+    // 等比例放大：激活态放大约 1.36x（宽椭圆大水滴，配合底层底栏微缩变矮，上下明显突出约 9pt）
+    CGFloat scale = 1.0 + 0.36 * act;
     CGFloat curW = baseW * scale;
     CGFloat curH = baseH * scale;
 
