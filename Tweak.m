@@ -4289,6 +4289,52 @@ static void wcl_inputToolSetBg(UIView *self, SEL _cmd, UIColor *color) {
 
 static void wcl_markNativeBubbleImageView(UIImageView *iv, BOOL block);
 
+static void wcl_clearGrowTextNativeBgRecursive(UIView *v, CGFloat refW, CGFloat refH, int depth, BOOL clear) {
+    if (!v || depth > 4) return;
+    if (v.tag == kWCLInputGlassTag || v.tag == kWCLChatBtnTag) return;
+
+    if ([v isKindOfClass:[UITextView class]] || [v isKindOfClass:[UITextField class]]) {
+        wcl_setViewHiddenByUs(v, NO);
+        wcl_setBgClearedByUs(v, clear);
+        wcl_clearLayersInView(v, CGRectGetWidth(v.bounds), CGRectGetHeight(v.bounds), NO, clear);
+        wcl_setInputVisualState(v, clear);
+        return;
+    }
+    if ([v isKindOfClass:[UILabel class]] || [v isKindOfClass:[UIControl class]]) {
+        wcl_setBgClearedByUs(v, clear);
+        return;
+    }
+    if ([v isKindOfClass:[UIVisualEffectView class]]) {
+        UIVisualEffectView *ev = (UIVisualEffectView *)v;
+        wcl_setVisualEffectByUs(ev, clear);
+        wcl_setBgClearedByUs(ev, clear);
+        wcl_setBgClearedByUs(ev.contentView, clear);
+        wcl_setInputVisualState(ev, clear);
+        wcl_clearGrowTextNativeBgRecursive(ev.contentView, refW, refH, depth + 1, clear);
+        return;
+    }
+    if ([v isKindOfClass:[UIImageView class]]) {
+        CGFloat w = CGRectGetWidth(v.bounds), h = CGRectGetHeight(v.bounds);
+        if (w >= refW * 0.50 && h >= 20.0) {
+            wcl_markNativeBubbleImageView((UIImageView *)v, clear);
+        }
+        if (v.subviews.count > 0) {
+            for (UIView *sub in [v.subviews copy]) {
+                wcl_clearGrowTextNativeBgRecursive(sub, refW, refH, depth + 1, clear);
+            }
+        }
+        return;
+    }
+
+    wcl_setBgClearedByUs(v, clear);
+    wcl_clearLayersInView(v, refW, refH, NO, clear);
+    wcl_setInputVisualState(v, clear);
+    for (UIView *sub in [v.subviews copy]) {
+        if (sub.tag == kWCLInputGlassTag || sub.tag == kWCLChatBtnTag) continue;
+        wcl_clearGrowTextNativeBgRecursive(sub, refW, refH, depth + 1, clear);
+    }
+}
+
 static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_growLayout) orig_growLayout(self, _cmd);
     if (CGRectIsEmpty(self.bounds)) return;
@@ -4319,32 +4365,9 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
 
     WCLLiquidCapsuleView *glass = (WCLLiquidCapsuleView *)[self viewWithTag:kWCLInputGlassTag];
 
-    for (UIView *sub in self.subviews) {
+    for (UIView *sub in [self.subviews copy]) {
         if (sub.tag == kWCLInputGlassTag) continue;
-        if ([sub isKindOfClass:[UITextView class]] || [sub isKindOfClass:[UITextField class]]) {
-            wcl_setViewHiddenByUs(sub, NO);
-            BOOL clearTextControl = (enabled || clearBg);
-            wcl_setBgClearedByUs(sub, clearTextControl);
-            wcl_clearLayersInView(sub, CGRectGetWidth(sub.bounds), CGRectGetHeight(sub.bounds), NO, clearTextControl);
-            wcl_setInputVisualState(sub, clearTextControl);
-            continue;
-        }
-        if ([sub isKindOfClass:[UILabel class]] || [sub isKindOfClass:[UIControl class]]) continue;
-        BOOL isBgImgChild = ([sub isKindOfClass:[UIImageView class]] &&
-                             CGRectGetWidth(sub.frame) >= CGRectGetWidth(self.bounds) * 0.60 &&
-                             CGRectGetHeight(sub.frame) >= 24.0);
-        BOOL coversInput = isBgImgChild ||
-                           (CGRectGetWidth(sub.frame) >= CGRectGetWidth(self.bounds) * 0.7 &&
-                            CGRectGetHeight(sub.frame) >= CGRectGetHeight(self.bounds) * 0.7);
-        if (!coversInput) continue;
-        BOOL clearChild = (enabled || clearBg);
-        if ([sub isKindOfClass:[UIImageView class]]) {
-            wcl_markNativeBubbleImageView((UIImageView *)sub, clearChild);
-        } else {
-            wcl_setBgClearedByUs(sub, clearChild);
-            wcl_clearLayersInView(sub, CGRectGetWidth(sub.bounds), CGRectGetHeight(sub.bounds), NO, clearChild);
-            wcl_setInputVisualState(sub, clearChild);
-        }
+        wcl_clearGrowTextNativeBgRecursive(sub, CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds), 0, (enabled || clearBg));
     }
 
     if (!enabled || self.hidden || CGRectGetHeight(self.bounds) < 20.0) {
@@ -4400,7 +4423,7 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     if (glass.hidden) glass.hidden = NO;
 
     [glass syncWithGlobalParams:wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, wcl_chromeGlassAlpha())];
-    CGRect target = CGRectInset(self.bounds, -4.0, -2.0);
+    CGRect target = self.bounds;
     if (!CGRectEqualToRect(glass.frame, target)) {
         glass.frame = target;
         [glass setNeedsLayout];
