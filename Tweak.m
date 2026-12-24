@@ -2139,6 +2139,7 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
 @property (nonatomic, strong) WCLLiquidCapsuleView *outerGlass;
 @property (nonatomic, strong) WCLLiquidCapsuleView *selectionLens;
 @property (nonatomic, strong) CAShapeLayer *outerBorderLayer;
+@property (nonatomic, strong) CAShapeLayer *outerMaskLayer;
 @property (nonatomic, assign) NSInteger selectedIndex;
 @property (nonatomic, assign) NSInteger itemCount;
 @property (nonatomic, assign) CGRect lastBounds;
@@ -2146,7 +2147,10 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
 
 // 统一帧级液滴物理状态 (60Hz/120Hz 帧率无关)
 @property (nonatomic, assign) BOOL isDragging;
+@property (nonatomic, assign) BOOL isPressing;
 @property (nonatomic, assign) BOOL isAnimatingTransition;
+@property (nonatomic, assign) CGFloat activeProgress;
+@property (nonatomic, assign) CGFloat activeVel;
 @property (nonatomic, assign) CFTimeInterval lastTickTime;
 @property (nonatomic, strong) CADisplayLink *physicsLink;
 @property (nonatomic, weak) UITabBar *hostTabBar;
@@ -2174,11 +2178,13 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
 - (void)beginDragAtX:(CGFloat)x inTabBar:(UITabBar *)tabBar;
 - (void)updateDragToX:(CGFloat)x velocityX:(CGFloat)vx;
 - (NSInteger)endDragAndSnapInTabBar:(UITabBar *)tabBar;
+- (void)setPressing:(BOOL)pressing atX:(CGFloat)x inTabBar:(UITabBar *)tabBar;
 @end
 
 @interface WCLActionHelper : NSObject <UIGestureRecognizerDelegate>
 + (instancetype)shared;
 - (void)handleTabLongPress:(UILongPressGestureRecognizer *)g;
+- (void)handleTabPress:(UILongPressGestureRecognizer *)g;
 - (void)handleTabPan:(UIPanGestureRecognizer *)g;
 - (void)handleElasticTouchDown:(UIControl *)sender;
 - (void)handleElasticTouchUp:(UIControl *)sender;
@@ -2223,7 +2229,28 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    if ([gestureRecognizer isKindOfClass:[UILongPressGestureRecognizer class]] &&
+        ((UILongPressGestureRecognizer *)gestureRecognizer).minimumPressDuration < 0.2) {
+        return YES;
+    }
+    if ([otherGestureRecognizer isKindOfClass:[UILongPressGestureRecognizer class]] &&
+        ((UILongPressGestureRecognizer *)otherGestureRecognizer).minimumPressDuration < 0.2) {
+        return YES;
+    }
     return NO;
+}
+
+- (void)handleTabPress:(UILongPressGestureRecognizer *)g {
+    if (![g.view isKindOfClass:[UITabBar class]]) return;
+    UITabBar *tabBar = (UITabBar *)g.view;
+    WCDFloatingTabBarView *floating = (WCDFloatingTabBarView *)[tabBar viewWithTag:kWCDFloatingBarTag];
+    if (!floating) return;
+    CGPoint pt = [g locationInView:floating];
+    if (g.state == UIGestureRecognizerStateBegan) {
+        [floating setPressing:YES atX:pt.x inTabBar:tabBar];
+    } else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled || g.state == UIGestureRecognizerStateFailed) {
+        [floating setPressing:NO atX:pt.x inTabBar:tabBar];
+    }
 }
 
 - (void)handleTabPan:(UIPanGestureRecognizer *)g {
@@ -2311,6 +2338,10 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         _selectionLens.lensClearCenterMode = YES;
         [self addSubview:_selectionLens];
 
+        _outerMaskLayer = [CAShapeLayer layer];
+        _outerMaskLayer.fillColor = [UIColor blackColor].CGColor;
+        _outerGlass.layer.mask = _outerMaskLayer;
+
         _outerBorderLayer = [CAShapeLayer layer];
         _outerBorderLayer.fillColor = [UIColor clearColor].CGColor;
         _outerBorderLayer.zPosition = 999;
@@ -2361,11 +2392,10 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.outerGlass.maxCornerRadius = radius;
     [self.outerGlass setNeedsLayout];
 
-    CGRect borderRect = CGRectInset(self.bounds, 0.5, 0.5);
-    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:borderRect cornerRadius:MAX(0, radius - 0.5)];
+    self.outerMaskLayer.frame = self.bounds;
     self.outerBorderLayer.frame = self.bounds;
-    self.outerBorderLayer.path = borderPath.CGPath;
     self.outerBorderLayer.lineWidth = 1.0 / MAX([UIScreen mainScreen].scale, 2.0);
+    [self wcd_updateOuterBarPinchPathWithLensWidth:[self wcd_basePillWidth]];
 
     if (!self.isDragging && !self.isAnimatingTransition && !CGRectIsEmpty(self.lastTargetBtnRect)) {
         [self moveIndicatorToButtonRect:self.lastTargetBtnRect index:MAX(0, self.selectedIndex) count:self.itemCount animated:NO];
@@ -2383,28 +2413,83 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 将当前物理状态 (lensCenterX, stretchProgress, dragHighlightShift) 同步渲染到镜片图层
+// 构造底栏局部变矮（高斯收腰）路径：滑块所在位置底栏变矮，其他位置高度不变
+- (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
+    if (CGRectIsEmpty(self.bounds)) return;
+    CGFloat W = CGRectGetWidth(self.bounds);
+    CGFloat H = CGRectGetHeight(self.bounds);
+    CGFloat R = H * 0.5;
+    CGFloat act = MAX(0.0, MIN(1.25, self.activeProgress));
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (act <= 0.004 || W <= H + 4.0) {
+        UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
+        UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
+        self.outerMaskLayer.path = fullPath.CGPath;
+        self.outerBorderLayer.path = borderPath.CGPath;
+        [CATransaction commit];
+        return;
+    }
+
+    // 局部最大单侧收腰深度（上下各收 6.5pt，总高度局部变矮 13pt）
+    CGFloat maxPinch = 6.5 * act;
+    CGFloat sigma = MAX(30.0, lensW * 0.50);
+    CGFloat cx = self.lensCenterX;
+    CGFloat xStart = R;
+    CGFloat xEnd = W - R;
+    const int steps = 48;
+
+    CGFloat (^pinchAtX)(CGFloat) = ^CGFloat(CGFloat x) {
+        CGFloat d = (x - cx) / sigma;
+        // 靠近左右圆弧端点处平滑衰减，防止端点出现折角
+        CGFloat edgeFade = 1.0;
+        CGFloat distL = x - xStart;
+        CGFloat distR = xEnd - x;
+        if (distL < 14.0) edgeFade *= MAX(0.0, distL / 14.0);
+        if (distR < 14.0) edgeFade *= MAX(0.0, distR / 14.0);
+        return maxPinch * exp(-0.5 * d * d) * edgeFade;
+    };
+
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    // 1. 左半圆（从底部切点顺时针到顶部切点）
+    [path addArcWithCenter:CGPointMake(R, R) radius:R startAngle:M_PI_2 endAngle:(M_PI * 1.5) clockwise:YES];
+    // 2. 上边沿（从左到右，滑块位置平滑下凹）
+    for (int i = 1; i <= steps; i++) {
+        CGFloat x = xStart + (xEnd - xStart) * ((CGFloat)i / (CGFloat)steps);
+        CGFloat y = pinchAtX(x);
+        [path addLineToPoint:CGPointMake(x, y)];
+    }
+    // 3. 右半圆（从顶部切点顺时针到底部切点）
+    [path addArcWithCenter:CGPointMake(W - R, R) radius:R startAngle:(M_PI * 1.5) endAngle:M_PI_2 clockwise:YES];
+    // 4. 下边沿（从右到左，滑块位置平滑上凹）
+    for (int i = steps - 1; i >= 0; i--) {
+        CGFloat x = xStart + (xEnd - xStart) * ((CGFloat)i / (CGFloat)steps);
+        CGFloat y = H - pinchAtX(x);
+        [path addLineToPoint:CGPointMake(x, y)];
+    }
+    [path closePath];
+
+    self.outerMaskLayer.path = path.CGPath;
+    self.outerBorderLayer.path = path.CGPath;
+    [CATransaction commit];
+}
+
+// 将当前物理状态 (lensCenterX, activeProgress, dragHighlightShift) 同步渲染到镜片图层
+// 点击/拖动时滑块按比例放大（上下略超出底栏），同时滑块所在位置的底栏背景局部变矮
 - (void)wcd_applyLensGeometryWithStretch:(CGFloat)stretch {
     if (CGRectIsEmpty(self.bounds)) return;
     CGFloat pad = 4.0;
     CGFloat baseW = [self wcd_basePillWidth];
     CGFloat baseH = [self wcd_basePillHeight];
 
-    // stretch > 0: 拉伸成宽扁液滴（宽度最多 +78%，高度最多压扁 -26%）
-    // stretch < 0: 到达融合微弹（宽度略收 -12%，高度略鼓 +8%）
-    CGFloat curW, curH;
-    if (stretch >= 0.0) {
-        CGFloat s = MIN(1.15, stretch);
-        curW = baseW * (1.0 + 0.68 * s);
-        curH = baseH * (1.0 - 0.24 * MIN(1.0, s));
-    } else {
-        CGFloat b = MAX(-0.40, stretch);
-        curW = baseW * (1.0 + 0.30 * b);
-        curH = baseH * (1.0 - 0.20 * b);
-    }
+    // 等比例放大：激活态放大约 1.28x，到达融合回弹时带微弹性
+    CGFloat scale = 1.0 + 0.28 * MAX(-0.08, self.activeProgress);
+    CGFloat curW = baseW * scale;
+    CGFloat curH = baseH * scale;
 
-    CGFloat innerMinX = pad;
-    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
+    CGFloat innerMinX = pad - 4.0 * MAX(0.0, self.activeProgress);
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + 4.0 * MAX(0.0, self.activeProgress);
     curW = MIN(curW, innerMaxX - innerMinX);
 
     CGFloat curX = self.lensCenterX - curW * 0.5;
@@ -2422,6 +2507,20 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.selectionLens.frame = lensFrame;
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens layoutIfNeeded];
+
+    [self wcd_updateOuterBarPinchPathWithLensWidth:curW];
+}
+
+- (void)setPressing:(BOOL)pressing atX:(CGFloat)x inTabBar:(UITabBar *)tabBar {
+    self.hostTabBar = tabBar;
+    self.isPressing = pressing;
+    if (pressing && !self.isDragging) {
+        self.lastTickTime = CACurrentMediaTime();
+        [self wcd_startPhysicsLink];
+    } else if (!pressing && !self.isDragging) {
+        self.lastTickTime = CACurrentMediaTime();
+        [self wcd_startPhysicsLink];
+    }
 }
 
 - (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
@@ -2506,6 +2605,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.lastTickTime = now;
     if (dt <= 0.0001 || dt > 0.05) dt = 1.0 / 60.0;
 
+    // 驱动点击/拖动放大与底栏局部变矮弹簧
+    CGFloat targetActive = (self.isDragging || self.isPressing || (self.isAnimatingTransition && !self.transitionFusionTriggered)) ? 1.0 : 0.0;
+    CGFloat actK = (targetActive > self.activeProgress) ? 320.0 : 220.0;
+    CGFloat actDamp = (targetActive > self.activeProgress) ? 20.0 : 17.0;
+    CGFloat actAcc = actK * (targetActive - self.activeProgress) - actDamp * self.activeVel;
+    self.activeVel += actAcc * dt;
+    self.activeProgress += self.activeVel * dt;
+
     if (self.isDragging) {
         // 1. 镜片中心弹性追随手指（帧率无关）
         CGFloat prevX = self.lensCenterX;
@@ -2513,29 +2620,16 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.lensCenterX += (self.dragTargetX - self.lensCenterX) * followAlpha;
         CGFloat actualVel = (self.lensCenterX - prevX) / dt;
 
-        // 手指停住时速度自然衰减，镜片留在指下并收窄
         self.dragGestureVelX *= exp(-10.0 * dt);
         CGFloat combinedVel = (fabs(self.dragGestureVelX) > fabs(actualVel)) ? self.dragGestureVelX : actualVel;
         self.lensVelX = self.lensVelX * 0.50 + combinedVel * 0.50;
 
-        // 2. 拉伸目标由“移动速度 + 手指拖拽拉扯距离”共同决定，来回滑动时明显拉长变扁
-        CGFloat speedFactor = MIN(1.0, fabs(self.lensVelX) / 420.0);
-        CGFloat pullLag = MIN(1.0, fabs(self.dragTargetX - self.lensCenterX) / 26.0);
-        CGFloat targetStretch = MIN(1.10, MAX(speedFactor, pullLag * 0.95) + speedFactor * 0.15);
-
-        // 拉伸时快速响应，停手收窄时带微弹性回缩
-        CGFloat stretchSpringK = (targetStretch > self.stretchProgress) ? 260.0 : 180.0;
-        CGFloat stretchDamping = (targetStretch > self.stretchProgress) ? 22.0 : 18.0;
-        CGFloat stretchAcc = stretchSpringK * (targetStretch - self.stretchProgress) - stretchDamping * self.stretchVel;
-        self.stretchVel += stretchAcc * dt;
-        self.stretchProgress += self.stretchVel * dt;
-
-        // 3. 亮光随拖动方向偏移，停手平滑回中
+        // 2. 亮光随拖动方向偏移，停手平滑回中
         CGFloat dir = (fabs(self.lensVelX) > 12.0) ? ((self.lensVelX > 0) ? 1.0 : -1.0) : 0.0;
         CGFloat targetShift = dir * MIN(1.0, fabs(self.lensVelX) / 360.0);
         self.dragHighlightShift += (targetShift - self.dragHighlightShift) * (1.0 - exp(-16.0 * dt));
 
-        [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
+        [self wcd_applyLensGeometryWithStretch:0.0];
         [self wcd_applyHoverScaleToButtonsAtLensX:self.lensCenterX];
         return;
     }
@@ -2595,15 +2689,17 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
         [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
 
-        // 稳定判定：位置、速度、形变均收敛则停止 DisplayLink 省电
+        // 稳定判定：位置、速度、放大/凹腰均收敛则停止 DisplayLink 省电
         BOOL posSettled = (fabs(self.targetCenterX - self.lensCenterX) < 0.35 && fabs(self.lensVelX) < 4.0);
-        BOOL shapeSettled = (fabs(self.stretchProgress) < 0.008 && fabs(self.stretchVel) < 0.08);
-        if ((posSettled && shapeSettled && self.transitionElapsed > 0.25) || self.transitionElapsed > 1.1) {
+        BOOL actSettled = (fabs(self.activeProgress) < 0.006 && fabs(self.activeVel) < 0.06);
+        if ((posSettled && actSettled && self.transitionElapsed > 0.25) || self.transitionElapsed > 1.1) {
             self.isAnimatingTransition = NO;
             self.lensCenterX = self.targetCenterX;
             self.lensVelX = 0.0;
             self.stretchProgress = 0.0;
             self.stretchVel = 0.0;
+            self.activeProgress = 0.0;
+            self.activeVel = 0.0;
             self.dragHighlightShift = 0.0;
             [self wcd_applyLensGeometryWithStretch:0.0];
             [self wcd_stopPhysicsLink];
@@ -2611,7 +2707,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         return;
     }
 
-    [self wcd_stopPhysicsLink];
+    // 处理纯按住/松手时的等比例放大与底栏局部变矮回弹
+    [self wcd_applyLensGeometryWithStretch:0.0];
+    if (!self.isPressing && fabs(self.activeProgress) < 0.005 && fabs(self.activeVel) < 0.05) {
+        self.activeProgress = 0.0;
+        self.activeVel = 0.0;
+        [self wcd_applyLensGeometryWithStretch:0.0];
+        [self wcd_stopPhysicsLink];
+    }
 }
 
 - (NSInteger)endDragAndSnapInTabBar:(UITabBar *)tabBar {
@@ -2854,6 +2957,12 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:[WCLActionHelper shared] action:@selector(handleTabLongPress:)];
         lp.minimumPressDuration = 1.2;
         [self addGestureRecognizer:lp];
+
+        UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:[WCLActionHelper shared] action:@selector(handleTabPress:)];
+        press.minimumPressDuration = 0.06;
+        press.cancelsTouchesInView = NO;
+        press.delegate = [WCLActionHelper shared];
+        [self addGestureRecognizer:press];
 
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:[WCLActionHelper shared] action:@selector(handleTabPan:)];
         pan.delegate = [WCLActionHelper shared];
