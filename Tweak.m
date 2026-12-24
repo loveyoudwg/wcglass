@@ -4287,6 +4287,8 @@ static void wcl_inputToolSetBg(UIView *self, SEL _cmd, UIColor *color) {
     if (orig_inputToolSetBg) orig_inputToolSetBg(self, _cmd, c);
 }
 
+static void wcl_markNativeBubbleImageView(UIImageView *iv, BOOL block);
+
 static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     if (orig_growLayout) orig_growLayout(self, _cmd);
     if (CGRectIsEmpty(self.bounds)) return;
