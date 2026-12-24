@@ -1206,13 +1206,12 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 }
 
 - (void)syncWithGlobalParams:(UIColor *)tintColor {
-    BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
-    BOOL chatGlass = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLVoiceTransGlassTag || isInputGlass || self.tag == kWCLChatBtnTag);
+    // 统一白色高光亚克力材质：柔润磨砂模糊 + 纯白高光描边，关闭液态网格畸变
     CGFloat norm = wcl_normalizedRefraction();
-    self.refractionNorm = chatGlass ? MAX(0.68, norm) : MAX(0.50, norm);
-    self.blurRadius = MAX(0.0, gPrefs.blurRadius);
-    self.transparentMode = gPrefs.transparentMode;
-    self.meshEnabled = (gPrefs.meshEnabled || chatGlass);
+    self.refractionNorm = MAX(0.75, norm);
+    self.blurRadius = MAX(12.0, gPrefs.blurRadius * 2.5);
+    self.transparentMode = YES;
+    self.meshEnabled = NO;
     self.glassTintColor = tintColor;
     if (fabs(self.refractionNorm - self.appliedRefract) > 0.005) {
         [self refreshOpticalLayers];
@@ -1221,24 +1220,20 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 }
 
 - (void)refreshOpticalLayers {
-    CGFloat r = MAX(0.30, MIN(1.0, self.refractionNorm));
+    CGFloat r = MAX(0.45, MIN(1.0, self.refractionNorm));
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     CGFloat scale = MAX([UIScreen mainScreen].scale, 2.0);
 
-    BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
-    CGFloat topAlpha = self.lensClearCenterMode
-        ? (dark ? 0.05 : 0.09) * r
-        : (dark ? (isInputGlass ? 0.16 : 0.10) : (isInputGlass ? 0.30 : 0.22)) * r;
-    CGFloat botShade = self.lensClearCenterMode
-        ? (dark ? 0.08 : 0.03)
-        : (dark ? (isInputGlass ? 0.22 : 0.16) : (isInputGlass ? 0.09 : 0.06));
-    CGFloat arcAlpha = (dark ? 0.42 : 0.82) * r;
+    // 白色高光亚克力：顶部柔白漫反射高光 + 极轻底部立体阴影 + 双层纯白倒角高光边
+    CGFloat topAlpha = dark ? (0.18 * r) : (0.42 * r);
+    CGFloat botShade = dark ? 0.18 : 0.06;
+    CGFloat arcAlpha = dark ? 0.52 : 0.95;
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     self.topGlossLayer.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:topAlpha].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:topAlpha * 0.25].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:topAlpha * 0.32].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor
     ];
     self.bottomShadeLayer.colors = @[
@@ -1248,46 +1243,39 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     ];
 
     self.cornerGlossLayer.strokeColor = [UIColor colorWithWhite:1.0 alpha:arcAlpha].CGColor;
-    self.cornerGlossLayer.lineWidth = 2.0;
-    self.cornerGlossLayer.shadowOpacity = (float)MIN(1.0, (dark ? 0.55 : 0.95) * r);
-    self.cornerGlossLayer.shadowRadius = 3.0;
+    self.cornerGlossLayer.lineWidth = 2.2;
+    self.cornerGlossLayer.shadowOpacity = (float)(dark ? 0.45 : 0.95);
+    self.cornerGlossLayer.shadowRadius = 3.5;
 
-    // 基础极细玻璃轮廓
-    if (self.lensClearCenterMode) {
-        self.clipLayer.borderColor = dark
-            ? [UIColor colorWithWhite:1.0 alpha:0.28].CGColor
-            : [UIColor colorWithWhite:1.0 alpha:0.65].CGColor;
-        self.clipLayer.borderWidth = 1.2 / scale;
-    } else {
-        self.clipLayer.borderColor = dark
-            ? [UIColor colorWithWhite:1.0 alpha:0.16].CGColor
-            : [UIColor colorWithWhite:0.78 alpha:0.42].CGColor;
-        self.clipLayer.borderWidth = 1.0 / scale;
-    }
+    // 亚克力外圈亮白轮廓
+    self.clipLayer.borderColor = dark
+        ? [UIColor colorWithWhite:1.0 alpha:0.36].CGColor
+        : [UIColor colorWithWhite:1.0 alpha:0.92].CGColor;
+    self.clipLayer.borderWidth = 1.5 / scale;
 
-    // 135° 对角边缘高光（左上与右下角最亮，中段通透）
-    CGFloat rimPeak = (dark ? 0.68 : 0.94) * (self.lensClearCenterMode ? 1.0 : (0.72 + 0.28 * r));
-    CGFloat rimMid  = (dark ? 0.12 : 0.22) * r;
+    // 135° 纯白厚亚克力外高光边（全周高光，左上与右下最亮）
+    CGFloat rimPeak = dark ? 0.72 : 0.98;
+    CGFloat rimMid  = dark ? 0.24 : 0.50;
     self.rimHighlightLayer.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:rimPeak].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:rimMid].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:rimMid * 0.35].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:rimMid * 0.65].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:rimMid * 1.15].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:rimPeak * 0.82].CGColor
+        (id)[UIColor colorWithWhite:1.0 alpha:rimPeak * 0.90].CGColor
     ];
 
-    // 棱镜边缘色散（冷青 -> 透明 -> 柔紫，强化红圈镜片内折射高光）
-    CGFloat abAlpha = (dark ? 0.34 : (self.lensClearCenterMode ? 0.52 : 0.26)) * (0.65 + 0.35 * r);
+    // 亚克力内圈纯白柔光倒角（替换原青紫彩虹色散，还原白色高光亚克力质感）
+    CGFloat innerWhiteAlpha = dark ? 0.24 : 0.58;
     self.chromaticRimLayer.colors = @[
-        (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:abAlpha].CGColor,
-        (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:0.0].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-        (id)[UIColor colorWithRed:0.84 green:0.64 blue:1.00 alpha:0.0].CGColor,
-        (id)[UIColor colorWithRed:0.84 green:0.64 blue:1.00 alpha:abAlpha * 0.90].CGColor
+        (id)[UIColor colorWithWhite:1.0 alpha:innerWhiteAlpha].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:innerWhiteAlpha * 0.35].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:innerWhiteAlpha * 0.15].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:innerWhiteAlpha * 0.45].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:innerWhiteAlpha * 0.85].CGColor
     ];
 
     if (self.enableShadow && self.segmentMode == WCLBubbleSegmentSingle) {
-        self.layer.shadowOpacity = dark ? 0.28f : 0.10f;
+        self.layer.shadowOpacity = dark ? 0.32f : 0.14f;
     }
     [CATransaction commit];
     self.appliedRefract = r;
@@ -1300,8 +1288,9 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 }
 
 - (void)applyBackdropEffectsIfNeeded {
-    BOOL wantMesh = self.meshEnabled && (self.segmentMode == WCLBubbleSegmentSingle) && !CGRectIsEmpty(self.bounds) && (self.refractionNorm > 0.01);
-    CGFloat desiredBlur = MAX(0.0, MIN(25.0, self.blurRadius));
+    // 亚克力模式：使用均匀柔润的磨砂高斯模糊，禁用网格折射畸变
+    BOOL wantMesh = NO;
+    CGFloat desiredBlur = MAX(10.0, MIN(20.0, self.blurRadius));
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     CGFloat radius = [self wcl_currentRadius];
     BOOL sizeChanged = (fabs(self.bounds.size.width - self.appliedMeshSize.width) > 6.0 ||
@@ -1311,21 +1300,20 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         if (!self.filtersPrepared || fabs(self.appliedBlur - desiredBlur) > 0.08 || self.transparentMode != self.appliedTransMode) {
             NSMutableArray *filters = [NSMutableArray array];
             id blurFilter = wcl_createCAFilter(@"gaussianBlur");
-            if (blurFilter && !self.lensClearCenterMode) {
+            if (blurFilter) {
                 @try {
-                    CGFloat effectiveBlur = self.transparentMode ? desiredBlur : MAX(desiredBlur, 6.0);
-                    [blurFilter setValue:@(effectiveBlur) forKey:@"inputRadius"];
+                    [blurFilter setValue:@(desiredBlur) forKey:@"inputRadius"];
                     [blurFilter setValue:@YES forKey:@"inputNormalizeEdges"];
                     [filters addObject:blurFilter];
                 } @catch (NSException *e) {}
             }
-            id cmFilter = wcl_buildSaturationColorMatrixFilter(dark ? 1.38f : 1.44f);
+            id cmFilter = wcl_buildSaturationColorMatrixFilter(dark ? 1.18f : 1.22f);
             if (cmFilter) {
                 [filters addObject:cmFilter];
             }
             @try {
                 [self.backdropLayer setValue:filters forKey:@"filters"];
-                [self.backdropLayer setValue:@(self.transparentMode ? 1.0 : 0.4) forKey:@"scale"];
+                [self.backdropLayer setValue:@(0.5) forKey:@"scale"];
                 self.backdropLayer.contentsScale = MAX([UIScreen mainScreen].scale, 2.0);
                 self.backdropLayer.rasterizationScale = MAX([UIScreen mainScreen].scale, 2.0);
                 self.filtersPrepared = YES;
@@ -1509,21 +1497,17 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.chromaticRimLayer.hidden = isInputGlass;
         CGFloat rimR = (corners == 0) ? 0.0 : radius;
         if (CGRectGetWidth(rimBounds) > 4.0 && CGRectGetHeight(rimBounds) > 4.0) {
-            CGFloat rimLineW = (self.lensClearCenterMode || isInputGlass) ? 1.4 : 1.15;
+            CGFloat rimLineW = 1.8;
             UIBezierPath *rimPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rimBounds, rimLineW * 0.5, rimLineW * 0.5)
                                                                cornerRadius:MAX(0.0, rimR - rimLineW * 0.5)];
             self.rimHighlightMask.lineWidth = rimLineW;
             self.rimHighlightMask.path = rimPath.CGPath;
 
-            if (isInputGlass) {
-                self.chromaticRimMask.path = nil;
-            } else {
-                CGFloat abInset = rimLineW + 0.6;
-                UIBezierPath *abPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rimBounds, abInset, abInset)
-                                                                  cornerRadius:MAX(0.0, rimR - abInset)];
-                self.chromaticRimMask.lineWidth = 0.85;
-                self.chromaticRimMask.path = abPath.CGPath;
-            }
+            CGFloat abInset = rimLineW + 0.8;
+            UIBezierPath *abPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rimBounds, abInset, abInset)
+                                                              cornerRadius:MAX(0.0, rimR - abInset)];
+            self.chromaticRimMask.lineWidth = 1.2;
+            self.chromaticRimMask.path = abPath.CGPath;
         } else {
             self.rimHighlightMask.path = nil;
             self.chromaticRimMask.path = nil;
@@ -1531,9 +1515,9 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
         if (self.enableShadow && !isSplit && radius > 0.0) {
             self.layer.shadowColor = [UIColor blackColor].CGColor;
-            self.layer.shadowOpacity = dark ? 0.28f : 0.10f;
-            self.layer.shadowOffset = CGSizeMake(0, 3);
-            self.layer.shadowRadius = 8.0;
+            self.layer.shadowOpacity = dark ? 0.32f : 0.14f;
+            self.layer.shadowOffset = CGSizeMake(0, 4);
+            self.layer.shadowRadius = 11.0;
             self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:radius].CGPath;
         } else {
             self.layer.shadowOpacity = 0.0;
@@ -2518,14 +2502,15 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         ? [self convertRect:localRect toView:self.selectionLens.superview]
         : localRect;
 
-    // 激活态镜片极度通透无雾（0.015），静息态清透微灰
+    // 白色高光亚克力滑块：柔白磨砂质感 + 亮白高光边
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     UIColor *lensTint = isFloatingLens
-        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.02] : [UIColor colorWithWhite:1.0 alpha:0.015])
-        : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.10] : [UIColor colorWithWhite:0.0 alpha:0.05]);
+        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.22] : [UIColor colorWithWhite:1.0 alpha:0.46])
+        : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.18] : [UIColor colorWithWhite:1.0 alpha:0.54]);
     self.selectionLens.glassTintColor = lensTint;
-    self.selectionLens.refractionNorm = isFloatingLens ? 1.0 : 0.78;
-    self.selectionLens.meshEnabled = YES;
+    self.selectionLens.refractionNorm = 0.90;
+    self.selectionLens.blurRadius = 14.0;
+    self.selectionLens.meshEnabled = NO;
 
     self.selectionLens.transform = CGAffineTransformIdentity;
     self.selectionLens.maxCornerRadius = curH * 0.5;
@@ -2937,25 +2922,25 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 - (void)updateAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    // 外层：高通透水光底栏（极低白雾 + 轻模糊）
+    // 外层：白色高光磨砂亚克力底栏
     UIColor *outerTint = isDark
-        ? [UIColor colorWithWhite:0.10 alpha:0.16]
-        : [UIColor colorWithWhite:1.0 alpha:0.08];
+        ? [UIColor colorWithWhite:0.14 alpha:0.42]
+        : [UIColor colorWithWhite:1.0 alpha:0.34];
     [self.outerGlass syncWithGlobalParams:outerTint];
-    self.outerGlass.refractionNorm = 0.60;
-    self.outerGlass.blurRadius = 1.6;
-    self.outerGlass.meshEnabled = YES;
+    self.outerGlass.refractionNorm = 0.85;
+    self.outerGlass.blurRadius = 14.0;
+    self.outerGlass.meshEnabled = NO;
     [self.outerGlass applyBackdropEffectsIfNeeded];
 
-    // 内层镜片：晶莹剔透（0 模糊 + 无黄偏色 + 纯白高光边 + 窄边折射）
+    // 内层滑块：亮白高光亚克力胶囊
     UIColor *lensTint = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.10]
-        : [UIColor colorWithWhite:1.0 alpha:0.22];
+        ? [UIColor colorWithWhite:1.0 alpha:0.18]
+        : [UIColor colorWithWhite:1.0 alpha:0.54];
     self.selectionLens.lensClearCenterMode = YES;
     [self.selectionLens syncWithGlobalParams:lensTint];
-    self.selectionLens.refractionNorm = 0.78;
-    self.selectionLens.blurRadius = 0.0;
-    self.selectionLens.meshEnabled = YES;
+    self.selectionLens.refractionNorm = 0.90;
+    self.selectionLens.blurRadius = 14.0;
+    self.selectionLens.meshEnabled = NO;
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens applyBackdropEffectsIfNeeded];
 
@@ -4370,15 +4355,15 @@ static void wcl_decorateCompactButton(UIView *btnView, BOOL enabled, BOOL allowV
     }
     if (glass.hidden) glass.hidden = NO;
 
-    // 参考 YanAndFish & rdev：输入框左右按钮采用正圆厚透镜 + 135° 高光 + 极细边缘色散 + 轻模糊
+    // 输入框左右圆形按钮：白色高光亚克力
     BOOL dark = (btnView.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     UIColor *btnTint = dark
-        ? [UIColor colorWithWhite:1.0 alpha:0.12]
-        : [UIColor colorWithWhite:1.0 alpha:0.26];
+        ? [UIColor colorWithWhite:0.18 alpha:0.42]
+        : [UIColor colorWithWhite:1.0 alpha:0.40];
     [glass syncWithGlobalParams:btnTint];
-    glass.refractionNorm = 0.84;
-    glass.blurRadius = 1.6;
-    glass.meshEnabled = YES;
+    glass.refractionNorm = 0.88;
+    glass.blurRadius = 12.0;
+    glass.meshEnabled = NO;
     [glass applyBackdropEffectsIfNeeded];
 
     CGRect target;
@@ -4640,12 +4625,12 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     if (glass.hidden) glass.hidden = NO;
 
     glass.lensClearCenterMode = YES;
-    UIColor *inputCrystalTint = wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, 0.08);
-    [glass syncWithGlobalParams:inputCrystalTint];
-    glass.refractionNorm = 0.85;
-    glass.blurRadius = 0.0;
+    UIColor *inputAcrylicTint = wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, 0.36);
+    [glass syncWithGlobalParams:inputAcrylicTint];
+    glass.refractionNorm = 0.88;
+    glass.blurRadius = 13.0;
     glass.transparentMode = YES;
-    glass.meshEnabled = YES;
+    glass.meshEnabled = NO;
     [glass applyBackdropEffectsIfNeeded];
     CGRect target = self.bounds;
     if (!CGRectEqualToRect(glass.frame, target)) {
@@ -5391,15 +5376,15 @@ static void wcl_updateVoiceTransGlass(UIView *cellView, UIView *voiceBgImg, CGRe
 
     if (glass.hidden) glass.hidden = NO;
     glass.lensClearCenterMode = YES;
-    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
+    CGFloat acrylicAlpha = MAX(0.28, MIN(0.52, gPrefs.bubbleBgAlpha + 0.16));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, acrylicAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, acrylicAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
-    glass.blurRadius = 0.0;
+    glass.refractionNorm = 0.88;
+    glass.blurRadius = 12.0;
     glass.transparentMode = YES;
-    glass.meshEnabled = YES;
+    glass.meshEnabled = NO;
     glass.maxCornerRadius = 20.0;
     glass.segmentMode = WCLBubbleSegmentSingle;
     [glass applyBackdropEffectsIfNeeded];
@@ -5514,15 +5499,15 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     if (glass.hidden) glass.hidden = NO;
 
     glass.lensClearCenterMode = YES;
-    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
+    CGFloat acrylicAlpha = MAX(0.28, MIN(0.52, gPrefs.bubbleBgAlpha + 0.16));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, acrylicAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, acrylicAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
-    glass.blurRadius = 0.0;
+    glass.refractionNorm = 0.88;
+    glass.blurRadius = 12.0;
     glass.transparentMode = YES;
-    glass.meshEnabled = YES;
+    glass.meshEnabled = NO;
     glass.maxCornerRadius = isPay ? 22.0 : 20.0;
     [glass applyBackdropEffectsIfNeeded];
 // 自动检测微信长文字/长网址拆分的上/中/下分段（优先读取 SubViewModel，其次按贴边几何判断）
@@ -5716,13 +5701,13 @@ static void wcl_decorateContextMenu(UIView *menuView) {
         glass.frame = menuView.bounds;
     }
 
-    // 与聊天气泡一致的晶莹液态玻璃参数
-    UIColor *menuTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
+    // 白色高光亚克力菜单
+    UIColor *menuTint = wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, 0.42);
     [glass syncWithGlobalParams:menuTint];
-    glass.refractionNorm = MAX(0.75, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(1.2, MIN(3.0, gPrefs.blurRadius));
+    glass.refractionNorm = 0.88;
+    glass.blurRadius = 14.0;
     glass.transparentMode = YES;
-    glass.meshEnabled = YES;
+    glass.meshEnabled = NO;
     [glass applyBackdropEffectsIfNeeded];
     [glass setNeedsLayout];
     if (menuView.subviews.firstObject != glass) [menuView sendSubviewToBack:glass];
@@ -6036,13 +6021,13 @@ static void wcl_decoratePlusMenu(UIView *rootView) {
         glass.frame = target;
     }
 
-    // 与聊天气泡一致的晶莹通透参数
-    UIColor *plusTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
+    // 白色高光亚克力右上角菜单
+    UIColor *plusTint = wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, 0.42);
     [glass syncWithGlobalParams:plusTint];
-    glass.refractionNorm = MAX(0.75, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(1.2, MIN(3.0, gPrefs.blurRadius));
+    glass.refractionNorm = 0.88;
+    glass.blurRadius = 14.0;
     glass.transparentMode = YES;
-    glass.meshEnabled = YES;
+    glass.meshEnabled = NO;
     [glass applyBackdropEffectsIfNeeded];
     [glass setNeedsLayout];
     if (card.subviews.firstObject != glass) [card sendSubviewToBack:glass];
