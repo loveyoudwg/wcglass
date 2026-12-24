@@ -1222,8 +1222,12 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     CGFloat scale = MAX([UIScreen mainScreen].scale, 2.0);
 
     BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
-    CGFloat topAlpha = (dark ? (isInputGlass ? 0.16 : 0.10) : (isInputGlass ? 0.30 : 0.22)) * r;
-    CGFloat botShade = (dark ? (isInputGlass ? 0.22 : 0.16) : (isInputGlass ? 0.09 : 0.06));
+    CGFloat topAlpha = self.lensClearCenterMode
+        ? (dark ? 0.05 : 0.09) * r
+        : (dark ? (isInputGlass ? 0.16 : 0.10) : (isInputGlass ? 0.30 : 0.22)) * r;
+    CGFloat botShade = self.lensClearCenterMode
+        ? (dark ? 0.08 : 0.03)
+        : (dark ? (isInputGlass ? 0.22 : 0.16) : (isInputGlass ? 0.09 : 0.06));
     CGFloat arcAlpha = (dark ? 0.42 : 0.82) * r;
 
     [CATransaction begin];
@@ -2413,12 +2417,12 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 激活时将底层悬浮底栏平滑等比微缩变矮（保持笔直标准胶囊形态，不做哑铃凹腰），与放大浮出的镜片形成鲜明层次感
+// 激活时将底层悬浮底栏明显变矮内缩（保持笔直标准胶囊形态），与放大浮出的通透镜片形成鲜明层次感
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
-    CGFloat act = MAX(0.0, MIN(1.20, self.activeProgress));
-    CGFloat insetX = 3.0 * act;
-    CGFloat insetY = 4.5 * act;
+    CGFloat act = MAX(0.0, MIN(1.25, self.activeProgress));
+    CGFloat insetX = 6.5 * act;
+    CGFloat insetY = 7.5 * act;
     CGRect shrunkRect = CGRectInset(self.bounds, insetX, insetY);
     if (CGRectGetWidth(shrunkRect) < 20.0 || CGRectGetHeight(shrunkRect) < 20.0) {
         shrunkRect = self.bounds;
@@ -2428,7 +2432,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     [CATransaction setDisableActions:YES];
     self.outerGlass.frame = shrunkRect;
     self.outerGlass.maxCornerRadius = R;
-    [self.outerGlass setNeedsLayout];
+    [self.outerGlass layoutIfNeeded];
 
     self.outerMaskLayer.frame = self.outerGlass.bounds;
     UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.outerGlass.bounds cornerRadius:R];
@@ -2483,11 +2487,11 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         ? [self convertRect:localRect toView:self.selectionLens.superview]
         : localRect;
 
-    // 激活态镜片全透明无雾（0.03~0.05），静息态柔和半透底色
+    // 激活态镜片极度通透无雾（0.015），静息态清透微灰
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     UIColor *lensTint = isFloatingLens
-        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.05] : [UIColor colorWithWhite:1.0 alpha:0.04])
-        : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.06]);
+        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.02] : [UIColor colorWithWhite:1.0 alpha:0.015])
+        : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.10] : [UIColor colorWithWhite:0.0 alpha:0.05]);
     self.selectionLens.glassTintColor = lensTint;
     self.selectionLens.refractionNorm = isFloatingLens ? 0.95 : 0.65;
 
@@ -2513,13 +2517,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 }
 
 - (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
-    // 纯净晶莹通透色调（无黄色），拖动时略微提升镜片通透光泽，图标原位原生矢量清晰放大
-    BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    CGFloat speedGlow = MIN(1.0, fabs(self.lensVelX) / 500.0);
-    UIColor *crystalTint = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:(0.10 + 0.08 * speedGlow)]
-        : [UIColor colorWithWhite:1.0 alpha:(0.22 + 0.12 * speedGlow)];
-    self.selectionLens.glassTintColor = crystalTint;
+    // 保持镜片极高通透度（不再覆盖为发白底色），仅对底层图标做轻微跟随放大
 
     UITabBar *tabBar = self.hostTabBar;
     if (!tabBar) return;
@@ -2768,7 +2766,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
             BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
             UIColor *restTint = isDark
                 ? [UIColor colorWithWhite:1.0 alpha:0.10]
-                : [UIColor colorWithWhite:1.0 alpha:0.22];
+                : [UIColor colorWithWhite:0.0 alpha:0.05];
             [UIView animateWithDuration:0.28 animations:^{
                 self.selectionLens.glassTintColor = restTint;
             }];
@@ -2847,13 +2845,13 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 - (void)updateAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    // 外层：晶莹半透明底栏（独立背景取样 + 轻模糊）
+    // 外层：高通透水光底栏（极低白雾 + 轻模糊）
     UIColor *outerTint = isDark
-        ? [UIColor colorWithWhite:0.10 alpha:0.24]
-        : [UIColor colorWithWhite:1.0 alpha:0.16];
+        ? [UIColor colorWithWhite:0.10 alpha:0.16]
+        : [UIColor colorWithWhite:1.0 alpha:0.08];
     [self.outerGlass syncWithGlobalParams:outerTint];
-    self.outerGlass.refractionNorm = 0.55;
-    self.outerGlass.blurRadius = 3.2;
+    self.outerGlass.refractionNorm = 0.60;
+    self.outerGlass.blurRadius = 1.6;
     self.outerGlass.meshEnabled = YES;
     [self.outerGlass applyBackdropEffectsIfNeeded];
 
