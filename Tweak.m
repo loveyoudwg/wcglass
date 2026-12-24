@@ -848,10 +848,11 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
     CGFloat hy = H * 0.5;
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
-    // 晶莹厚透镜边缘折射带（边缘 28% 强折弯底层图标，中央清透微放大）
-    CGFloat bevel = MIN(MIN(hx, hy) * 0.28, MAX(11.0, R * 0.50));
-    CGFloat maxShiftPx = 22.0 * qStrength;
-    CGFloat centerMag = 0.05 * qStrength;
+    // 红圈区域“底栏变矮/内凹错觉”透镜网格：
+    // 两侧与上下边缘保留强径向折弯与色散错位，镜片内侧中心带做轻微反向微压/收腰映射，让底层胶囊在镜片内看起来变矮内缩
+    CGFloat bevel = MIN(MIN(hx, hy) * 0.42, MAX(16.0, R * 0.68));
+    CGFloat maxShiftPx = 36.0 * qStrength;
+    CGFloat centerMag = -0.05 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
@@ -884,16 +885,19 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
                 }
             }
 
-            // 中央轻微放大（UV 向中心收缩取样）
+            // 中央轻微反向微压采样（配合两侧边缘折弯，制造镜片内“悬浮底栏变矮”错觉）
             CGFloat su = 0.5 + (u - 0.5) * (1.0 - centerMag);
             CGFloat sv = 0.5 + (v - 0.5) * (1.0 - centerMag);
+            CGFloat vertDip = exp(-0.5 * pow((px / MAX(W * 0.34, 1.0)), 2.0));
+            sv += (vertDip * 0.055 * qStrength) * ((v < 0.5) ? -1.0 : 1.0);
 
-            // 圆边折射折弯
+            // 圆边折射折弯（右侧/边缘重点折弯，模拟红圈内图标与底栏错位）
             if (distToEdge < bevel) {
                 CGFloat t = 1.0 - (distToEdge / MAX(bevel, 1.0));
-                CGFloat curve = pow(t, 1.75);
+                CGFloat curve = pow(t, 1.65);
                 CGFloat shift = curve * maxShiftPx;
-                su -= (nx * shift) / MAX(W, 1.0);
+                CGFloat rightBoost = (nx > 0.0) ? 1.25 : 1.0;
+                su -= (nx * shift * rightBoost) / MAX(W, 1.0);
                 sv -= (ny * shift) / MAX(H, 1.0);
             }
 
@@ -1254,9 +1258,9 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.clipLayer.borderWidth = 0.0;
     } else if (self.lensClearCenterMode) {
         self.clipLayer.borderColor = dark
-            ? [UIColor colorWithWhite:1.0 alpha:0.28].CGColor
-            : [UIColor colorWithWhite:1.0 alpha:0.65].CGColor;
-        self.clipLayer.borderWidth = 1.2 / scale;
+            ? [UIColor colorWithWhite:1.0 alpha:0.36].CGColor
+            : [UIColor colorWithWhite:1.0 alpha:0.82].CGColor;
+        self.clipLayer.borderWidth = 1.5 / scale;
     } else {
         self.clipLayer.borderColor = dark
             ? [UIColor colorWithWhite:1.0 alpha:0.16].CGColor
@@ -1275,8 +1279,8 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         (id)[UIColor colorWithWhite:1.0 alpha:rimPeak * 0.82].CGColor
     ];
 
-    // 极细棱镜边缘色散（冷青 -> 透明 -> 柔紫）
-    CGFloat abAlpha = (dark ? 0.22 : 0.26) * (0.55 + 0.45 * r);
+    // 棱镜边缘色散（冷青 -> 透明 -> 柔紫，镜片模式下略增强以突显折射感）
+    CGFloat abAlpha = (dark ? 0.30 : (self.lensClearCenterMode ? 0.44 : 0.26)) * (0.65 + 0.35 * r);
     self.chromaticRimLayer.colors = @[
         (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:abAlpha].CGColor,
         (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:0.0].CGColor,
@@ -2489,13 +2493,40 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.02] : [UIColor colorWithWhite:1.0 alpha:0.015])
         : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.10] : [UIColor colorWithWhite:0.0 alpha:0.05]);
     self.selectionLens.glassTintColor = lensTint;
-    self.selectionLens.refractionNorm = isFloatingLens ? 0.95 : 0.65;
+    self.selectionLens.refractionNorm = isFloatingLens ? 1.0 : 0.78;
+    self.selectionLens.meshEnabled = YES;
 
     self.selectionLens.transform = CGAffineTransformIdentity;
     self.selectionLens.maxCornerRadius = curH * 0.5;
-    self.selectionLens.frame = lensFrame;
+    if (!CGRectEqualToRect(self.selectionLens.frame, lensFrame)) {
+        self.selectionLens.frame = lensFrame;
+        self.selectionLens.appliedMeshState = NO;
+    }
+    // 在镜片内部叠加一层上下收窄的暗影/内凹高光蒙版，强化“底栏在滑块内变矮”的视觉错觉
+    CAShapeLayer *dipMask = (CAShapeLayer *)[self.selectionLens.tintOverlayLayer valueForKey:@"wcl_dipMask"];
+    if (!dipMask) {
+        dipMask = [CAShapeLayer layer];
+        dipMask.fillRule = kCAFillRuleEvenOdd;
+        [self.selectionLens.tintOverlayLayer setValue:dipMask forKey:@"wcl_dipMask"];
+        self.selectionLens.tintOverlayLayer.mask = dipMask;
+    }
+    CGRect lb = self.selectionLens.tintOverlayLayer.bounds;
+    if (!CGRectIsEmpty(lb)) {
+        CGFloat dipH = lb.size.height * (0.14 * MAX(0.0, act));
+        UIBezierPath *outer = [UIBezierPath bezierPathWithRect:lb];
+        UIBezierPath *inner = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(lb, lb.size.width * 0.08, dipH)
+                                                         cornerRadius:MAX(4.0, (lb.size.height * 0.5 - dipH))];
+        [outer appendPath:inner];
+        dipMask.frame = lb;
+        dipMask.path = outer.CGPath;
+        self.selectionLens.tintOverlayLayer.backgroundColor = isDark
+            ? [UIColor colorWithWhite:0.0 alpha:0.18].CGColor
+            : [UIColor colorWithWhite:0.0 alpha:0.09].CGColor;
+    }
+
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens layoutIfNeeded];
+    [self.selectionLens applyBackdropEffectsIfNeeded];
 
     [self wcd_updateOuterBarPinchPathWithLensWidth:curW];
 }
