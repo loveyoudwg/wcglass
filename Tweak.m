@@ -2580,7 +2580,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 辅助：构建在滑块位置平滑上下内缩（收腰）的连续胶囊路径，左右两端保持平直圆弧不变形
+// 辅助：构建「仅在滑块所在位置内缩、其余底栏绝对平直不变」的连续胶囊路径；
+// 当滑块滑到最左端或最右端时，对应端点的圆弧同步向内收窄（贴合红圈内缩效果），另一端保持原尺寸不动。
 - (UIBezierPath *)wcd_pinchedCapsulePathInRect:(CGRect)rect centerX:(CGFloat)cx halfSpan:(CGFloat)halfSpan pinchDepth:(CGFloat)pinchY {
     CGFloat minX = CGRectGetMinX(rect);
     CGFloat maxX = CGRectGetMaxX(rect);
@@ -2588,55 +2589,94 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     CGFloat maxY = CGRectGetMaxY(rect);
     CGFloat H = maxY - minY;
     CGFloat R = H * 0.5;
-    CGFloat leftFlat = minX + R;
-    CGFloat rightFlat = maxX - R;
+    CGFloat midY = minY + R;
 
-    if (pinchY <= 0.05 || rightFlat <= leftFlat + 2.0) {
+    if (pinchY <= 0.05 || (maxX - minX) <= H + 2.0) {
         return [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:R];
     }
 
+    // 计算滑块靠近最左端 / 最右端的权重 (0.0 ~ 1.0)，仅影响滑块所在那一端
+    CGFloat leftEndCenter = minX + R;
+    CGFloat rightEndCenter = maxX - R;
+    CGFloat leftDist = fabs(cx - leftEndCenter);
+    CGFloat rightDist = fabs(cx - rightEndCenter);
+    CGFloat endRange = MAX(halfSpan * 1.05, R * 1.35);
+
+    CGFloat leftFactor = (leftDist < endRange) ? (0.5 * (1.0 + cos(M_PI * (leftDist / endRange)))) : 0.0;
+    CGFloat rightFactor = (rightDist < endRange) ? (0.5 * (1.0 + cos(M_PI * (rightDist / endRange)))) : 0.0;
+
+    // 仅滑块所在端点的半圆半径与外边缘向内收缩，另一端保持原 R 与原边界完全不变
+    CGFloat leftInset = pinchY * leftFactor;
+    CGFloat rightInset = pinchY * rightFactor;
+    CGFloat R_left = MAX(6.0, R - leftInset);
+    CGFloat R_right = MAX(6.0, R - rightInset);
+
+    CGFloat leftArcCenterX = (minX + leftInset * 0.85) + R_left;
+    CGFloat rightArcCenterX = (maxX - rightInset * 0.85) - R_right;
+
+    if (rightArcCenterX <= leftArcCenterX + 2.0) {
+        return [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:R];
+    }
+
+    // 局部内缩计算：仅在滑块覆盖的 halfSpan 范围内平滑内缩，范围外严格为 0（保证其他底栏大小完全不变）
+    CGFloat (^localOffsetAtX)(CGFloat) = ^CGFloat(CGFloat x) {
+        CGFloat d = fabs(x - cx);
+        if (d >= halfSpan) return 0.0;
+        CGFloat t = d / MAX(halfSpan, 1.0);
+        // 平顶余弦曲线：滑块正下方均匀内缩，边缘快速干净归零，绝不牵连两侧底栏
+        CGFloat smooth = 0.5 * (1.0 + cos(M_PI * t));
+        return pinchY * smooth;
+    };
+
     UIBezierPath *path = [UIBezierPath bezierPath];
-    // 1. 左侧半圆（从左下到左上）
-    [path addArcWithCenter:CGPointMake(leftFlat, minY + R)
-                    radius:R
+
+    // 1. 左侧半圆（滑块在最左端时半径收窄为 R_left，否则保持原 R）
+    [path addArcWithCenter:CGPointMake(leftArcCenterX, midY)
+                    radius:R_left
                 startAngle:M_PI_2
                   endAngle:M_PI * 1.5
                  clockwise:YES];
 
-    // 2. 顶部边缘：在滑块位置 cx 处平滑向下内缩（余弦钟形曲线，两端切线水平无折角）
-    const int steps = 48;
+    // 2. 顶部边缘（从左圆弧顶点到右圆弧顶点）
+    const int steps = 56;
     for (int i = 1; i <= steps; i++) {
-        CGFloat x = leftFlat + (rightFlat - leftFlat) * ((CGFloat)i / (CGFloat)steps);
-        CGFloat d = fabs(x - cx);
-        CGFloat offset = 0.0;
-        if (d < halfSpan) {
-            // 靠近左右端点时平滑衰减，确保左右圆弧衔接处绝对平直
-            CGFloat edgeFade = MIN(1.0, MIN(x - leftFlat, rightFlat - x) / 10.0);
-            CGFloat t = d / MAX(halfSpan, 1.0);
-            CGFloat bell = 0.5 * (1.0 + cos(M_PI * t));
-            offset = pinchY * bell * MAX(0.0, edgeFade);
+        CGFloat frac = (CGFloat)i / (CGFloat)steps;
+        CGFloat x = leftArcCenterX + (rightArcCenterX - leftArcCenterX) * frac;
+        CGFloat baseInset = 0.0;
+        // 与左右端点圆弧无缝衔接：靠近端点时平滑过渡到端点内缩量
+        CGFloat dLeft = x - leftArcCenterX;
+        CGFloat dRight = rightArcCenterX - x;
+        if (leftInset > 0.01 && dLeft < halfSpan) {
+            baseInset = MAX(baseInset, leftInset * (0.5 * (1.0 + cos(M_PI * (dLeft / halfSpan)))));
         }
+        if (rightInset > 0.01 && dRight < halfSpan) {
+            baseInset = MAX(baseInset, rightInset * (0.5 * (1.0 + cos(M_PI * (dRight / halfSpan)))));
+        }
+        CGFloat offset = MAX(baseInset, localOffsetAtX(x));
         [path addLineToPoint:CGPointMake(x, minY + offset)];
     }
 
-    // 3. 右侧半圆（从右上到右下）
-    [path addArcWithCenter:CGPointMake(rightFlat, minY + R)
-                    radius:R
+    // 3. 右侧半圆（滑块在最右端时半径收窄为 R_right，否则保持原 R）
+    [path addArcWithCenter:CGPointMake(rightArcCenterX, midY)
+                    radius:R_right
                 startAngle:-M_PI_2
                   endAngle:M_PI_2
                  clockwise:YES];
 
-    // 4. 底部边缘：在滑块位置 cx 处对称平滑向上内缩
+    // 4. 底部边缘（从右圆弧底点到左圆弧底点，与顶部严格对称）
     for (int i = 1; i <= steps; i++) {
-        CGFloat x = rightFlat - (rightFlat - leftFlat) * ((CGFloat)i / (CGFloat)steps);
-        CGFloat d = fabs(x - cx);
-        CGFloat offset = 0.0;
-        if (d < halfSpan) {
-            CGFloat edgeFade = MIN(1.0, MIN(x - leftFlat, rightFlat - x) / 10.0);
-            CGFloat t = d / MAX(halfSpan, 1.0);
-            CGFloat bell = 0.5 * (1.0 + cos(M_PI * t));
-            offset = pinchY * bell * MAX(0.0, edgeFade);
+        CGFloat frac = (CGFloat)i / (CGFloat)steps;
+        CGFloat x = rightArcCenterX - (rightArcCenterX - leftArcCenterX) * frac;
+        CGFloat baseInset = 0.0;
+        CGFloat dLeft = x - leftArcCenterX;
+        CGFloat dRight = rightArcCenterX - x;
+        if (leftInset > 0.01 && dLeft < halfSpan) {
+            baseInset = MAX(baseInset, leftInset * (0.5 * (1.0 + cos(M_PI * (dLeft / halfSpan)))));
         }
+        if (rightInset > 0.01 && dRight < halfSpan) {
+            baseInset = MAX(baseInset, rightInset * (0.5 * (1.0 + cos(M_PI * (dRight / halfSpan)))));
+        }
+        CGFloat offset = MAX(baseInset, localOffsetAtX(x));
         [path addLineToPoint:CGPointMake(x, maxY - offset)];
     }
 
@@ -2644,7 +2684,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return path;
 }
 
-// 悬浮底栏在滑块所在位置平滑上下内缩（收腰），其余部分与左右两端保持原样不变
+// 悬浮底栏仅在滑块所在位置内缩（含滑到左右两端时的端点内缩），其余底栏位置保持大小不变
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
     CGFloat W = CGRectGetWidth(self.bounds);
@@ -2670,9 +2710,10 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.outerGlass.layer.mask = self.outerMaskLayer;
         self.outerBorderLayer.path = borderPath.CGPath;
     } else {
-        CGFloat halfSpan = MAX(36.0, lensW * 0.58);
-        CGFloat cx = MAX(R, MIN(W - R, self.lensCenterX));
-        CGFloat pinchY = 7.5 * act;
+        // 严格收紧影响宽度到滑块自身范围内，避免滑块滑动时两侧底栏被牵连向中间内缩
+        CGFloat halfSpan = MAX(28.0, lensW * 0.44);
+        CGFloat cx = MAX(R * 0.85, MIN(W - R * 0.85, self.lensCenterX));
+        CGFloat pinchY = 7.0 * act;
 
         UIBezierPath *maskPath = [self wcd_pinchedCapsulePathInRect:self.bounds centerX:cx halfSpan:halfSpan pinchDepth:pinchY];
         UIBezierPath *borderPath = [self wcd_pinchedCapsulePathInRect:CGRectInset(self.bounds, 0.5, 0.5) centerX:cx halfSpan:halfSpan pinchDepth:pinchY];
