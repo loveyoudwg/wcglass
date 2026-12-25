@@ -2217,7 +2217,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v17"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v18"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2741,16 +2741,15 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
     }
 
-    // Telegram 风格浮起水滴镜片：上下略微凸出底栏约 5pt，伴随轻微液态惯性拉伸
-    CGFloat clampedStretch = MAX(-0.30, MIN(0.80, stretch));
-    CGFloat scaleW = (1.0 + 0.20 * act) * (1.0 + 0.10 * clampedStretch * MAX(0.0, act));
-    CGFloat scaleH = (1.0 + 0.22 * act) * (1.0 - 0.04 * fabs(clampedStretch) * MAX(0.0, act));
+    // 滑块严格限制在悬浮底栏内部（左右与上下均不超出底栏），伴随轻微液态拉伸
+    CGFloat clampedStretch = MAX(-0.25, MIN(0.65, stretch));
+    CGFloat scaleW = (1.0 + 0.06 * act) * (1.0 + 0.06 * clampedStretch * MAX(0.0, act));
+    CGFloat maxAllowedH = MAX(24.0, CGRectGetHeight(self.bounds) - 4.0);
     CGFloat curW = baseW * scaleW;
-    CGFloat curH = baseH * scaleH;
+    CGFloat curH = MIN(maxAllowedH, baseH * (1.0 + 0.06 * act));
 
-    CGFloat extraOverhang = (curW - baseW) * 0.5;
-    CGFloat innerMinX = pad - extraOverhang;
-    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + extraOverhang;
+    CGFloat innerMinX = pad;
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad;
     curW = MIN(curW, innerMaxX - innerMinX);
 
     CGFloat curX = self.lensCenterX - curW * 0.5;
@@ -2763,11 +2762,11 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         ? [self convertRect:localRect toView:self.selectionLens.superview]
         : localRect;
 
-    // 激活态：极清透零模糊水滴透镜 + 强边缘折射；静息态：柔和浅灰扁平胶囊
+    // 激活态：极高通透零模糊水滴透镜 + 强边缘折射；静息态：极轻通透微灰胶囊
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     UIColor *lensTint = isFloatingLens
-        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.02] : [UIColor colorWithWhite:1.0 alpha:0.015])
-        : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.07]);
+        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.015] : [UIColor colorWithWhite:1.0 alpha:0.01])
+        : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.07] : [UIColor colorWithWhite:0.0 alpha:0.04]);
     self.selectionLens.glassTintColor = lensTint;
     self.selectionLens.refractionNorm = isFloatingLens ? 0.94 : 0.0;
     self.selectionLens.meshEnabled = isFloatingLens;
@@ -3080,8 +3079,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         if (!self.isDragging) {
             BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
             UIColor *restTint = isDark
-                ? [UIColor colorWithWhite:1.0 alpha:0.10]
-                : [UIColor colorWithWhite:0.0 alpha:0.05];
+                ? [UIColor colorWithWhite:1.0 alpha:0.07]
+                : [UIColor colorWithWhite:0.0 alpha:0.04];
             [UIView animateWithDuration:0.28 animations:^{
                 self.selectionLens.glassTintColor = restTint;
             }];
@@ -3160,20 +3159,20 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 - (void)updateAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    // 外层：Telegram 风格亮白高通透轻磨砂胶囊
+    // 外层：高通透清透轻磨砂胶囊（更低白雾 + 更轻模糊）
     UIColor *outerTint = isDark
-        ? [UIColor colorWithWhite:0.12 alpha:0.22]
-        : [UIColor colorWithWhite:1.0 alpha:0.18];
+        ? [UIColor colorWithWhite:0.12 alpha:0.12]
+        : [UIColor colorWithWhite:1.0 alpha:0.08];
     [self.outerGlass syncWithGlobalParams:outerTint];
     self.outerGlass.refractionNorm = 0.55;
-    self.outerGlass.blurRadius = 2.4;
+    self.outerGlass.blurRadius = 1.2;
     self.outerGlass.meshEnabled = YES;
     [self.outerGlass applyBackdropEffectsIfNeeded];
 
-    // 内层镜片：晶莹剔透（0 模糊 + 无黄偏色 + 纯白高光边 + 窄边折射）
+    // 内层镜片：更高通透（0 模糊 + 极低底色 + 窄边折射）
     UIColor *lensTint = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.10]
-        : [UIColor colorWithWhite:1.0 alpha:0.22];
+        ? [UIColor colorWithWhite:1.0 alpha:0.07]
+        : [UIColor colorWithWhite:0.0 alpha:0.04];
     self.selectionLens.lensClearCenterMode = YES;
     [self.selectionLens syncWithGlobalParams:lensTint];
     self.selectionLens.refractionNorm = 0.78;
