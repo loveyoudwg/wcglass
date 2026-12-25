@@ -78,6 +78,7 @@ static const NSInteger kWCLMenuGlassTag      = 952730;
 static const NSInteger kWCLSearchGlassTag    = 952731;
 static const NSInteger kWCLPlusMenuGlassTag  = 952732;
 static const NSInteger kWCLVoiceTransGlassTag = 952734;
+static const NSInteger kWCLChatFogBgTag       = 952735;
 
 // Unique Associated Object Keys
 static char kWCLHiddenByUsKey;
@@ -2216,7 +2217,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v15"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v16"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2539,6 +2540,10 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
 
         [self updateAppearance];
+        __weak typeof(self) weakTab = self;
+        [[NSNotificationCenter defaultCenter] addObserverForName:kWCLSettingsChangedNote object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification * _Nonnull note) {
+            [weakTab updateAppearance];
+        }];
     }
     return self;
 }
@@ -3170,13 +3175,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 - (void)updateAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    // 外层：高通透水光底栏（极低白雾 + 轻模糊）
-    UIColor *outerTint = isDark
-        ? [UIColor colorWithWhite:0.10 alpha:0.16]
-        : [UIColor colorWithWhite:1.0 alpha:0.08];
+    // 外层：与气泡保持一致的轻白雾液态玻璃参数
+    CGFloat barFogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
+    UIColor *outerTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, barFogAlpha);
+    self.outerGlass.lensClearCenterMode = NO;
     [self.outerGlass syncWithGlobalParams:outerTint];
-    self.outerGlass.refractionNorm = 0.60;
-    self.outerGlass.blurRadius = 1.6;
+    self.outerGlass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
+    self.outerGlass.blurRadius = MAX(2.6, gPrefs.blurRadius);
+    self.outerGlass.transparentMode = gPrefs.transparentMode;
     self.outerGlass.meshEnabled = YES;
     [self.outerGlass applyBackdropEffectsIfNeeded];
 
@@ -4301,6 +4307,45 @@ static void wcl_extendChatWallpaperAndTable(UIViewController *vc) {
         }
     }
 
+    // 无自定义壁纸的聊天页（如「微信支付」服务页面）：避免清空 tableView 后透出黑色底窗，改为柔和白雾底
+    UIView *chatFogBg = [vc.view viewWithTag:kWCLChatFogBgTag];
+    BOOL needChatFogBg = (clearBg && !wallpaper && !(on && gPrefs.globalBgEnabled && wcl_globalBgImage()));
+    if (needChatFogBg) {
+        if (!chatFogBg) {
+            WCLLiquidCapsuleView *fog = [[WCLLiquidCapsuleView alloc] initWithFrame:fullBounds];
+            fog.tag = kWCLChatFogBgTag;
+            fog.userInteractionEnabled = NO;
+            fog.capsuleMode = NO;
+            fog.maxCornerRadius = 0.0;
+            fog.enableShadow = NO;
+            fog.lensClearCenterMode = NO;
+            fog.meshEnabled = NO;
+            [vc.view insertSubview:fog atIndex:0];
+            chatFogBg = fog;
+        }
+        chatFogBg.hidden = NO;
+        if (!CGRectEqualToRect(chatFogBg.frame, fullBounds)) {
+            chatFogBg.frame = fullBounds;
+        }
+        if (vc.view.subviews.firstObject != chatFogBg) {
+            [vc.view sendSubviewToBack:chatFogBg];
+        }
+        BOOL isDarkChat = (vc.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+        chatFogBg.backgroundColor = isDarkChat
+            ? [UIColor colorWithWhite:0.10 alpha:0.94]
+            : [UIColor colorWithWhite:0.95 alpha:0.94];
+        if ([chatFogBg isKindOfClass:[WCLLiquidCapsuleView class]]) {
+            WCLLiquidCapsuleView *fog = (WCLLiquidCapsuleView *)chatFogBg;
+            CGFloat pageFogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
+            [fog syncWithGlobalParams:wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, pageFogAlpha)];
+            fog.blurRadius = MAX(2.6, gPrefs.blurRadius);
+            fog.meshEnabled = NO;
+            [fog applyBackdropEffectsIfNeeded];
+        }
+    } else if (chatFogBg) {
+        chatFogBg.hidden = YES;
+    }
+
     if (tableView) {
         wcl_setBgClearedByUs(tableView, clearBg);
         if (clearBg) {
@@ -4327,7 +4372,7 @@ static void wcl_extendChatWallpaperAndTable(UIViewController *vc) {
         }
     }
     for (UIView *sub in vc.view.subviews) {
-        if (sub == wallpaper || sub == tableView || sub.tag == kWCLGlobalBgTag || sub.tag == kWCLNavGradTag) continue;
+        if (sub == wallpaper || sub == tableView || sub.tag == kWCLGlobalBgTag || sub.tag == kWCLNavGradTag || sub.tag == kWCLChatFogBgTag) continue;
         NSString *cls = NSStringFromClass([sub class]);
         if ([cls containsString:@"InputTool"] || [cls containsString:@"ToolView"] || wcl_subtreeContainsGrowText(sub, 0)) {
             wcl_processChatInputBar(sub);
@@ -4928,12 +4973,14 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    glass.lensClearCenterMode = YES;
-    UIColor *inputCrystalTint = wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, 0.08);
-    [glass syncWithGlobalParams:inputCrystalTint];
-    glass.refractionNorm = 0.85;
-    glass.blurRadius = 0.0;
-    glass.transparentMode = YES;
+    // 输入框与气泡保持一致的轻白雾液态玻璃参数
+    glass.lensClearCenterMode = NO;
+    CGFloat inputFogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
+    UIColor *inputFogTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, inputFogAlpha);
+    [glass syncWithGlobalParams:inputFogTint];
+    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
+    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
+    glass.transparentMode = gPrefs.transparentMode;
     glass.meshEnabled = YES;
     [glass applyBackdropEffectsIfNeeded];
     CGRect target = self.bounds;
@@ -5679,15 +5726,15 @@ static void wcl_updateVoiceTransGlass(UIView *cellView, UIView *voiceBgImg, CGRe
     wcl_removeVoiceTransGlasses(cellView, glass, 0);
 
     if (glass.hidden) glass.hidden = NO;
-    // 白雾底液态玻璃：开启高斯模糊 + 柔和白雾底色，同时保留边缘折射与高光
+    // 轻白雾液态玻璃：更透背景 + 柔和白雾底色 + 边缘折射与高光
     glass.lensClearCenterMode = NO;
-    CGFloat fogAlpha = MAX(0.28, MIN(0.65, gPrefs.bubbleBgAlpha + 0.16));
+    CGFloat fogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
     UIColor *tint = isOutgoing
         ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, fogAlpha)
         : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, fogAlpha);
     [glass syncWithGlobalParams:tint];
     glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(4.5, gPrefs.blurRadius);
+    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
     glass.transparentMode = gPrefs.transparentMode;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = 20.0;
@@ -5803,15 +5850,15 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    // 白雾底液态玻璃：开启高斯模糊 + 柔和白雾底色，同时保留边缘折射与高光
+    // 轻白雾液态玻璃：更透背景 + 柔和白雾底色 + 边缘折射与高光
     glass.lensClearCenterMode = NO;
-    CGFloat fogAlpha = MAX(0.28, MIN(0.65, gPrefs.bubbleBgAlpha + 0.16));
+    CGFloat fogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
     UIColor *tint = isOutgoing
         ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, fogAlpha)
         : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, fogAlpha);
     [glass syncWithGlobalParams:tint];
     glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(4.5, gPrefs.blurRadius);
+    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
     glass.transparentMode = gPrefs.transparentMode;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = isPay ? 22.0 : 20.0;
