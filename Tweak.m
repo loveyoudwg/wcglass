@@ -2216,7 +2216,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v10"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v11"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2596,10 +2596,109 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 按住/拖动时悬浮底栏保持高低不变（不做上下变矮内缩）
+// 辅助：构建「仅在滑块所在位置内缩、其余底栏绝对平直不变」的连续胶囊路径；
+// 当滑块滑到最左端或最右端时，对应端点的圆弧同步向内收窄，另一端与其余底栏保持原高度不变。
+- (UIBezierPath *)wcd_pinchedCapsulePathInRect:(CGRect)rect centerX:(CGFloat)cx halfSpan:(CGFloat)halfSpan pinchDepth:(CGFloat)pinchY {
+    CGFloat minX = CGRectGetMinX(rect);
+    CGFloat maxX = CGRectGetMaxX(rect);
+    CGFloat minY = CGRectGetMinY(rect);
+    CGFloat maxY = CGRectGetMaxY(rect);
+    CGFloat H = maxY - minY;
+    CGFloat R = H * 0.5;
+    CGFloat midY = minY + R;
+
+    if (pinchY <= 0.05 || (maxX - minX) <= H + 2.0) {
+        return [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:R];
+    }
+
+    CGFloat leftEndCenter = minX + R;
+    CGFloat rightEndCenter = maxX - R;
+    CGFloat leftDist = fabs(cx - leftEndCenter);
+    CGFloat rightDist = fabs(cx - rightEndCenter);
+    CGFloat endRange = MAX(halfSpan * 1.05, R * 1.35);
+
+    CGFloat leftFactor = (leftDist < endRange) ? (0.5 * (1.0 + cos(M_PI * (leftDist / endRange)))) : 0.0;
+    CGFloat rightFactor = (rightDist < endRange) ? (0.5 * (1.0 + cos(M_PI * (rightDist / endRange)))) : 0.0;
+
+    CGFloat leftInset = pinchY * leftFactor;
+    CGFloat rightInset = pinchY * rightFactor;
+    CGFloat R_left = MAX(6.0, R - leftInset);
+    CGFloat R_right = MAX(6.0, R - rightInset);
+
+    CGFloat leftArcCenterX = (minX + leftInset * 0.85) + R_left;
+    CGFloat rightArcCenterX = (maxX - rightInset * 0.85) - R_right;
+
+    if (rightArcCenterX <= leftArcCenterX + 2.0) {
+        return [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:R];
+    }
+
+    CGFloat (^localOffsetAtX)(CGFloat) = ^CGFloat(CGFloat x) {
+        CGFloat d = fabs(x - cx);
+        if (d >= halfSpan) return 0.0;
+        CGFloat t = d / MAX(halfSpan, 1.0);
+        CGFloat smooth = 0.5 * (1.0 + cos(M_PI * t));
+        return pinchY * smooth;
+    };
+
+    UIBezierPath *path = [UIBezierPath bezierPath];
+
+    [path addArcWithCenter:CGPointMake(leftArcCenterX, midY)
+                    radius:R_left
+                startAngle:M_PI_2
+                  endAngle:M_PI * 1.5
+                 clockwise:YES];
+
+    const int steps = 56;
+    for (int i = 1; i <= steps; i++) {
+        CGFloat frac = (CGFloat)i / (CGFloat)steps;
+        CGFloat x = leftArcCenterX + (rightArcCenterX - leftArcCenterX) * frac;
+        CGFloat baseInset = 0.0;
+        CGFloat dLeft = x - leftArcCenterX;
+        CGFloat dRight = rightArcCenterX - x;
+        if (leftInset > 0.01 && dLeft < halfSpan) {
+            baseInset = MAX(baseInset, leftInset * (0.5 * (1.0 + cos(M_PI * (dLeft / halfSpan)))));
+        }
+        if (rightInset > 0.01 && dRight < halfSpan) {
+            baseInset = MAX(baseInset, rightInset * (0.5 * (1.0 + cos(M_PI * (dRight / halfSpan)))));
+        }
+        CGFloat offset = MAX(baseInset, localOffsetAtX(x));
+        [path addLineToPoint:CGPointMake(x, minY + offset)];
+    }
+
+    [path addArcWithCenter:CGPointMake(rightArcCenterX, midY)
+                    radius:R_right
+                startAngle:-M_PI_2
+                  endAngle:M_PI_2
+                 clockwise:YES];
+
+    for (int i = 1; i <= steps; i++) {
+        CGFloat frac = (CGFloat)i / (CGFloat)steps;
+        CGFloat x = rightArcCenterX - (rightArcCenterX - leftArcCenterX) * frac;
+        CGFloat baseInset = 0.0;
+        CGFloat dLeft = x - leftArcCenterX;
+        CGFloat dRight = rightArcCenterX - x;
+        if (leftInset > 0.01 && dLeft < halfSpan) {
+            baseInset = MAX(baseInset, leftInset * (0.5 * (1.0 + cos(M_PI * (dLeft / halfSpan)))));
+        }
+        if (rightInset > 0.01 && dRight < halfSpan) {
+            baseInset = MAX(baseInset, rightInset * (0.5 * (1.0 + cos(M_PI * (dRight / halfSpan)))));
+        }
+        CGFloat offset = MAX(baseInset, localOffsetAtX(x));
+        [path addLineToPoint:CGPointMake(x, maxY - offset)];
+    }
+
+    [path closePath];
+    return path;
+}
+
+// 悬浮底栏仅在滑块所在位置局部内缩，其余底栏位置保持原高度不变，配合顶层镜片实时折射内缩边缘
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
-    CGFloat R = CGRectGetHeight(self.bounds) * 0.5;
+    CGFloat W = CGRectGetWidth(self.bounds);
+    CGFloat H = CGRectGetHeight(self.bounds);
+    CGFloat R = H * 0.5;
+    CGFloat act = MAX(0.0, MIN(1.25, self.activeProgress));
+
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     if (!CGRectEqualToRect(self.outerGlass.frame, self.bounds)) {
@@ -2609,12 +2708,25 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     }
 
     self.outerMaskLayer.frame = self.outerGlass.bounds;
-    UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.outerGlass.bounds cornerRadius:R];
-    self.outerMaskLayer.path = fullPath.CGPath;
-
     self.outerBorderLayer.frame = self.bounds;
-    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
-    self.outerBorderLayer.path = borderPath.CGPath;
+
+    if (act <= 0.01) {
+        UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
+        UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
+        self.outerMaskLayer.path = fullPath.CGPath;
+        self.outerGlass.layer.mask = self.outerMaskLayer;
+        self.outerBorderLayer.path = borderPath.CGPath;
+    } else {
+        CGFloat halfSpan = MIN(lensW * 0.50, MAX(28.0, lensW * 0.49));
+        CGFloat cx = MAX(R * 0.85, MIN(W - R * 0.85, self.lensCenterX));
+        CGFloat pinchY = 7.0 * act;
+
+        UIBezierPath *maskPath = [self wcd_pinchedCapsulePathInRect:self.bounds centerX:cx halfSpan:halfSpan pinchDepth:pinchY];
+        UIBezierPath *borderPath = [self wcd_pinchedCapsulePathInRect:CGRectInset(self.bounds, 0.5, 0.5) centerX:cx halfSpan:halfSpan pinchDepth:pinchY];
+        self.outerMaskLayer.path = maskPath.CGPath;
+        self.outerGlass.layer.mask = self.outerMaskLayer;
+        self.outerBorderLayer.path = borderPath.CGPath;
+    }
     [CATransaction commit];
 }
 
@@ -2647,8 +2759,9 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     CGFloat curW = baseW * scale;
     CGFloat curH = baseH * scale;
 
-    CGFloat innerMinX = pad - 6.0 * MAX(0.0, act);
-    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + 6.0 * MAX(0.0, act);
+    CGFloat extraOverhang = (curW - baseW) * 0.5;
+    CGFloat innerMinX = pad - extraOverhang;
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + extraOverhang;
     curW = MIN(curW, innerMaxX - innerMinX);
 
     CGFloat curX = self.lensCenterX - curW * 0.5;
@@ -2661,19 +2774,24 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         ? [self convertRect:localRect toView:self.selectionLens.superview]
         : localRect;
 
-    // 激活态镜片极度通透无雾（0.015），静息态清透微灰
+    // 激活态镜片极度通透无雾（0.015），开启网格实时折射以折射底栏内缩边缘；静息态清透微灰
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     UIColor *lensTint = isFloatingLens
         ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.02] : [UIColor colorWithWhite:1.0 alpha:0.015])
         : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.10] : [UIColor colorWithWhite:0.0 alpha:0.05]);
     self.selectionLens.glassTintColor = lensTint;
     self.selectionLens.refractionNorm = isFloatingLens ? 0.95 : 0.65;
+    self.selectionLens.meshEnabled = isFloatingLens;
 
     self.selectionLens.transform = CGAffineTransformIdentity;
     self.selectionLens.maxCornerRadius = curH * 0.5;
-    self.selectionLens.frame = lensFrame;
+    if (!CGRectEqualToRect(self.selectionLens.frame, lensFrame)) {
+        self.selectionLens.frame = lensFrame;
+        self.selectionLens.appliedMeshState = NO;
+    }
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens layoutIfNeeded];
+    [self.selectionLens applyBackdropEffectsIfNeeded];
 
     [self wcd_updateOuterBarPinchPathWithLensWidth:curW];
 }
@@ -3236,18 +3354,28 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     if (!CGRectEqualToRect(floatingView.frame, pillFrame)) {
         floatingView.frame = pillFrame;
     }
-    // 将所有底栏图标均匀居中排布在悬浮底栏内部槽位，确保最左与最右图标严格位于滑块正中
+    // 将所有底栏图标均匀排布并严格居中在悬浮底栏内部槽位，确保左右两端图标位于滑块正中心
     if (activeButtons.count >= 2 && CGRectGetWidth(pillFrame) > 80.0) {
         CGFloat pad = 4.0;
         CGFloat innerW = CGRectGetWidth(pillFrame) - pad * 2.0;
         CGFloat slotW = innerW / (CGFloat)activeButtons.count;
         for (NSInteger i = 0; i < (NSInteger)activeButtons.count; i++) {
             UIView *btn = activeButtons[i];
-            CGFloat targetMidX = CGRectGetMinX(pillFrame) + pad + (i + 0.5) * slotW;
-            CGPoint c = btn.center;
-            if (fabs(c.x - targetMidX) > 0.5) {
-                c.x = targetMidX;
-                btn.center = c;
+            CGFloat slotX = CGRectGetMinX(pillFrame) + pad + i * slotW;
+            CGFloat targetMidX = slotX + slotW * 0.5;
+            if (CGAffineTransformIsIdentity(btn.transform)) {
+                CGRect bf = btn.frame;
+                CGRect targetFrame = CGRectMake(round(slotX), bf.origin.y, round(slotW), bf.size.height);
+                if (fabs(bf.origin.x - targetFrame.origin.x) > 0.5 || fabs(bf.size.width - targetFrame.size.width) > 0.5) {
+                    btn.frame = targetFrame;
+                    [btn setNeedsLayout];
+                }
+            } else {
+                CGPoint c = btn.center;
+                if (fabs(c.x - targetMidX) > 0.5) {
+                    c.x = targetMidX;
+                    btn.center = c;
+                }
             }
         }
     }
