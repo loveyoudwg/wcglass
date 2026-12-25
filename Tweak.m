@@ -2216,7 +2216,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v14"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v15"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -5679,15 +5679,16 @@ static void wcl_updateVoiceTransGlass(UIView *cellView, UIView *voiceBgImg, CGRe
     wcl_removeVoiceTransGlasses(cellView, glass, 0);
 
     if (glass.hidden) glass.hidden = NO;
-    glass.lensClearCenterMode = YES;
-    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
+    // 白雾底液态玻璃：开启高斯模糊 + 柔和白雾底色，同时保留边缘折射与高光
+    glass.lensClearCenterMode = NO;
+    CGFloat fogAlpha = MAX(0.28, MIN(0.65, gPrefs.bubbleBgAlpha + 0.16));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, fogAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, fogAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
-    glass.blurRadius = 0.0;
-    glass.transparentMode = YES;
+    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
+    glass.blurRadius = MAX(4.5, gPrefs.blurRadius);
+    glass.transparentMode = gPrefs.transparentMode;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = 20.0;
     glass.segmentMode = WCLBubbleSegmentSingle;
@@ -5802,15 +5803,16 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    glass.lensClearCenterMode = YES;
-    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
+    // 白雾底液态玻璃：开启高斯模糊 + 柔和白雾底色，同时保留边缘折射与高光
+    glass.lensClearCenterMode = NO;
+    CGFloat fogAlpha = MAX(0.28, MIN(0.65, gPrefs.bubbleBgAlpha + 0.16));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, fogAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, fogAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
-    glass.blurRadius = 0.0;
-    glass.transparentMode = YES;
+    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
+    glass.blurRadius = MAX(4.5, gPrefs.blurRadius);
+    glass.transparentMode = gPrefs.transparentMode;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = isPay ? 22.0 : 20.0;
     [glass applyBackdropEffectsIfNeeded];
