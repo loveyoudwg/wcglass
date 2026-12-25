@@ -848,11 +848,12 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
     CGFloat hy = H * 0.5;
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
-    // 液态玻璃放大镜片网格：中央清透微放大，左右圆弧强折射，上下边缘柔和折射（防止图标重影拉到上下边缘）
-    CGFloat bevel = MIN(MIN(hx, hy) * 0.34, MAX(12.0, R * 0.48));
-    CGFloat maxShiftX = 28.0 * qStrength;
-    CGFloat maxShiftY = 11.0 * qStrength;
-    CGFloat centerMag = 0.045 * qStrength;
+    // 液态玻璃全边缘折射镜片网格（参考图二）：
+    // 折射环完整铺满滑块上下左右边缘，让底栏边界与相邻图标沿整个滑块外轮廓自然折弯
+    CGFloat bevel = MIN(MIN(hx, hy) * 0.28, MAX(11.0, R * 0.42));
+    CGFloat maxShiftX = 34.0 * qStrength;
+    CGFloat maxShiftY = 26.0 * qStrength;
+    CGFloat centerMag = 0.05 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
@@ -885,14 +886,14 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
                 }
             }
 
-            // 中央柔和凸透镜放大，保持图标与文字清晰无重影
+            // 中央柔和凸透镜放大，保持图标与文字清晰
             CGFloat su = 0.5 + (u - 0.5) * (1.0 - centerMag);
             CGFloat sv = 0.5 + (v - 0.5) * (1.0 - centerMag);
 
-            // 边缘环折射：左右强折射呈现液态折弯，上下轻折射贴合底栏边缘且绝不拉出图标重影
+            // 全周紧贴上下左右边缘的高折射环（折射贴边展开，不往中间缩）
             if (distToEdge < bevel) {
                 CGFloat t = 1.0 - (distToEdge / MAX(bevel, 1.0));
-                CGFloat curve = pow(t, 2.0);
+                CGFloat curve = pow(t, 1.55);
                 su -= (nx * curve * maxShiftX) / MAX(W, 1.0);
                 sv -= (ny * curve * maxShiftY) / MAX(H, 1.0);
             }
