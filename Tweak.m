@@ -848,11 +848,11 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
     CGFloat hy = H * 0.5;
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
-    // 红圈区域“底栏变矮/内凹错觉”透镜网格：
-    // 两侧与上下边缘保留强径向折弯与错位，镜片内侧做垂直向内折叠采样，制造悬浮底栏在滑块内变矮的错觉
-    CGFloat bevel = MIN(MIN(hx, hy) * 0.44, MAX(16.0, R * 0.72));
-    CGFloat maxShiftPx = 38.0 * qStrength;
-    CGFloat centerMag = -0.06 * qStrength;
+    // 液态玻璃放大镜片网格：中央清透微放大，左右圆弧强折射，上下边缘柔和折射（防止图标重影拉到上下边缘）
+    CGFloat bevel = MIN(MIN(hx, hy) * 0.34, MAX(12.0, R * 0.48));
+    CGFloat maxShiftX = 28.0 * qStrength;
+    CGFloat maxShiftY = 11.0 * qStrength;
+    CGFloat centerMag = 0.045 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
@@ -885,20 +885,16 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
                 }
             }
 
-            // 中央反向微压 + 垂直内凹错觉采样（不改变外层悬浮底栏实际尺寸）
+            // 中央柔和凸透镜放大，保持图标与文字清晰无重影
             CGFloat su = 0.5 + (u - 0.5) * (1.0 - centerMag);
             CGFloat sv = 0.5 + (v - 0.5) * (1.0 - centerMag);
-            CGFloat vertDip = exp(-0.5 * pow((px / MAX(W * 0.34, 1.0)), 2.0));
-            sv += (vertDip * 0.065 * qStrength) * ((v < 0.5) ? -1.0 : 1.0);
 
-            // 圆边折射折弯（右侧/边缘重点折弯，还原红圈内图标与色散错位）
+            // 边缘环折射：左右强折射呈现液态折弯，上下轻折射贴合底栏边缘且绝不拉出图标重影
             if (distToEdge < bevel) {
                 CGFloat t = 1.0 - (distToEdge / MAX(bevel, 1.0));
-                CGFloat curve = pow(t, 1.60);
-                CGFloat shift = curve * maxShiftPx;
-                CGFloat rightBoost = (nx > 0.0) ? 1.30 : 1.0;
-                su -= (nx * shift * rightBoost) / MAX(W, 1.0);
-                sv -= (ny * shift) / MAX(H, 1.0);
+                CGFloat curve = pow(t, 2.0);
+                su -= (nx * curve * maxShiftX) / MAX(W, 1.0);
+                sv -= (ny * curve * maxShiftY) / MAX(H, 1.0);
             }
 
             verts[vi].from = CGPointMake(MAX(0.003, MIN(0.997, su)), MAX(0.003, MIN(0.997, sv)));
@@ -2429,13 +2425,11 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 悬浮底栏整体大小保持不变；仅在滑块所在位置做上下局部内缩（左右两端与其余底栏保持平直原样，无波浪弯曲）
+// 悬浮底栏保持完整平滑胶囊轮廓（不做上下矩形挖空，让底栏自然延伸至滑块上下边缘并由镜片折射）
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
-    CGFloat W = CGRectGetWidth(self.bounds);
     CGFloat H = CGRectGetHeight(self.bounds);
     CGFloat R = H * 0.5;
-    CGFloat act = MAX(0.0, MIN(1.25, self.activeProgress));
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -2451,38 +2445,9 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
     UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
     self.outerMaskLayer.path = fullPath.CGPath;
+    self.outerGlass.layer.mask = self.outerMaskLayer;
     self.outerBorderLayer.path = borderPath.CGPath;
 
-    // 仅在滑块处叠加局部上下内缩收腰遮罩（参考图：底栏整体不变，滑块位置上下收窄）
-    CAShapeLayer *localPinchMask = (CAShapeLayer *)[self.outerGlass.layer valueForKey:@"wcd_localPinchMask"];
-    if (!localPinchMask) {
-        localPinchMask = [CAShapeLayer layer];
-        localPinchMask.fillRule = kCAFillRuleEvenOdd;
-        [self.outerGlass.layer setValue:localPinchMask forKey:@"wcd_localPinchMask"];
-    }
-    if (act <= 0.01) {
-        self.outerGlass.layer.mask = self.outerMaskLayer;
-        self.outerBorderLayer.path = borderPath.CGPath;
-    } else {
-        CGFloat halfLensW = MAX(32.0, lensW * 0.52);
-        CGFloat cx = MAX(R + halfLensW * 0.5, MIN(W - R - halfLensW * 0.5, self.lensCenterX));
-        CGFloat pinchY = 7.0 * act;
-
-        UIBezierPath *topTrim = [UIBezierPath bezierPathWithRect:CGRectMake(cx - halfLensW * 0.78, 0, halfLensW * 1.56, pinchY)];
-        UIBezierPath *botTrim = [UIBezierPath bezierPathWithRect:CGRectMake(cx - halfLensW * 0.78, H - pinchY, halfLensW * 1.56, pinchY)];
-
-        UIBezierPath *barKeep = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
-        [barKeep appendPath:topTrim];
-        [barKeep appendPath:botTrim];
-        localPinchMask.frame = self.outerGlass.bounds;
-        localPinchMask.path = barKeep.CGPath;
-        self.outerGlass.layer.mask = localPinchMask;
-
-        UIBezierPath *bKeep = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
-        [bKeep appendPath:topTrim];
-        [bKeep appendPath:botTrim];
-        self.outerBorderLayer.path = bKeep.CGPath;
-    }
     [CATransaction commit];
 }
 
@@ -2545,26 +2510,9 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.selectionLens.appliedMeshState = NO;
     }
 
-    // 滑块内部叠加“内缩高光/暗影错觉”层（不影响外层悬浮底栏大小）
-    CAShapeLayer *dipMask = (CAShapeLayer *)[self.selectionLens.tintOverlayLayer valueForKey:@"wcl_dipMask"];
-    if (!dipMask) {
-        dipMask = [CAShapeLayer layer];
-        dipMask.fillRule = kCAFillRuleEvenOdd;
-        [self.selectionLens.tintOverlayLayer setValue:dipMask forKey:@"wcl_dipMask"];
-        self.selectionLens.tintOverlayLayer.mask = dipMask;
-    }
-    CGRect lb = self.selectionLens.tintOverlayLayer.bounds;
-    if (!CGRectIsEmpty(lb)) {
-        CGFloat dipH = lb.size.height * (0.16 * MAX(0.0, act));
-        UIBezierPath *outer = [UIBezierPath bezierPathWithRect:lb];
-        UIBezierPath *inner = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(lb, lb.size.width * 0.07, dipH)
-                                                         cornerRadius:MAX(4.0, (lb.size.height * 0.5 - dipH))];
-        [outer appendPath:inner];
-        dipMask.frame = lb;
-        dipMask.path = outer.CGPath;
-        self.selectionLens.tintOverlayLayer.backgroundColor = isDark
-            ? [UIColor colorWithWhite:1.0 alpha:(0.10 + 0.12 * MAX(0.0, act))].CGColor
-            : [UIColor colorWithWhite:1.0 alpha:(0.14 + 0.18 * MAX(0.0, act))].CGColor;
+    // 保持滑块内部通透干净，移除人工灰白镂空环，让底栏上下边缘自然透过镜片折射
+    if (self.selectionLens.tintOverlayLayer.mask) {
+        self.selectionLens.tintOverlayLayer.mask = nil;
     }
 
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
