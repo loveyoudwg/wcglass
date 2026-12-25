@@ -5,7 +5,7 @@
 #import <math.h>
 #import <stdlib.h>
 
-// LiquidGlass 3.2 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明)，保留其余全部功能。
+// LiquidGlass 3.3 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明)，保留其余全部功能。
 
 #pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
@@ -25,7 +25,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleKind) {
     WCLBubbleKindPay
 };
 
-#pragma mark - Preference Keys (液态玻璃 3.2)
+#pragma mark - Preference Keys (液态玻璃 3.3)
 
 // 界面总开关 & 液态玻璃核心参数
 static NSString *const kWCLMasterEnabledKey       = @"WCL2_Master_Enabled";
@@ -279,7 +279,7 @@ static void wcl_loadPrefs(void) {
     gPrefs.inputGlassify      = wcl_udBool(ud, kWCLInputGlassifyKey, YES);
     gPrefs.menuGlassEnabled   = wcl_udBool(ud, kWCLMenuGlassEnabledKey, YES);
 
-    gPrefs.globalBgEnabled    = wcl_udBool(ud, kWCLGlobalBgEnabledKey, NO);
+    gPrefs.globalBgEnabled    = NO;
     gPrefs.navHideBg          = wcl_udBool(ud, kWCLNavHideBgKey, YES);
     gPrefs.navGradient        = wcl_udBool(ud, kWCLNavGradientKey, NO);
     gPrefs.navGlassify        = wcl_udBool(ud, kWCLNavGlassifyKey, YES);
@@ -848,9 +848,11 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
     CGFloat hy = H * 0.5;
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
-    // 晶莹厚透镜边缘折射带（边缘 28% 强折弯底层图标，中央清透微放大）
-    CGFloat bevel = MIN(MIN(hx, hy) * 0.28, MAX(11.0, R * 0.50));
-    CGFloat maxShiftPx = 22.0 * qStrength;
+    // 液态玻璃全边缘折射镜片网格（参考图二）：
+    // 折射环完整铺满滑块上下左右边缘，让底栏边界与相邻图标沿整个滑块外轮廓自然折弯
+    CGFloat bevel = MIN(MIN(hx, hy) * 0.28, MAX(11.0, R * 0.42));
+    CGFloat maxShiftX = 34.0 * qStrength;
+    CGFloat maxShiftY = 26.0 * qStrength;
     CGFloat centerMag = 0.05 * qStrength;
 
     size_t vi = 0;
@@ -884,17 +886,16 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
                 }
             }
 
-            // 中央轻微放大（UV 向中心收缩取样）
+            // 中央柔和凸透镜放大，保持图标与文字清晰
             CGFloat su = 0.5 + (u - 0.5) * (1.0 - centerMag);
             CGFloat sv = 0.5 + (v - 0.5) * (1.0 - centerMag);
 
-            // 圆边折射折弯
+            // 全周紧贴上下左右边缘的高折射环（折射贴边展开，不往中间缩）
             if (distToEdge < bevel) {
                 CGFloat t = 1.0 - (distToEdge / MAX(bevel, 1.0));
-                CGFloat curve = pow(t, 1.75);
-                CGFloat shift = curve * maxShiftPx;
-                su -= (nx * shift) / MAX(W, 1.0);
-                sv -= (ny * shift) / MAX(H, 1.0);
+                CGFloat curve = pow(t, 1.55);
+                su -= (nx * curve * maxShiftX) / MAX(W, 1.0);
+                sv -= (ny * curve * maxShiftY) / MAX(H, 1.0);
             }
 
             verts[vi].from = CGPointMake(MAX(0.003, MIN(0.997, su)), MAX(0.003, MIN(0.997, sv)));
@@ -934,6 +935,156 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
             if (raced) return raced;
             if (lensCache.count > 64) [lensCache removeAllObjects];
             lensCache[cacheKey] = mesh;
+        }
+    }
+    return mesh;
+}
+
+// 专用于底栏悬浮滑块水滴镜片（iOS 26 液态玻璃质感）：
+// 高精度 24x18 网格，中央凸透镜清晰放大，左右圆弧强折射包裹相邻图标，上下边缘全幅折射底栏边界且无图标重影
+static id wcl_cachedTabLensDropletMeshForSize(CGFloat strength, CGSize size, CGFloat cornerRadius) {
+    if (strength <= 0.01 || size.width < 12.0 || size.height < 12.0) return nil;
+    NSInteger sBucket = (NSInteger)lround(MAX(0.0, MIN(1.0, strength)) * 20.0);
+    if (sBucket <= 0) return nil;
+
+    CGFloat aspect = MAX(0.35, MIN(10.0, size.width / MAX(size.height, 1.0)));
+    NSInteger aBucket = (NSInteger)lround(aspect * 4.0);
+    CGFloat rRatio = MAX(0.10, MIN(0.50, cornerRadius / MAX(MIN(size.width, size.height), 1.0)));
+    NSInteger rBucket = (NSInteger)lround(rRatio * 10.0);
+    NSNumber *cacheKey = @((3 << 24) | (sBucket << 16) | (aBucket << 8) | rBucket);
+
+    static NSMutableDictionary<NSNumber *, id> *dropletCache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ dropletCache = [NSMutableDictionary dictionary]; });
+
+    id existing = nil;
+    @synchronized (dropletCache) { existing = dropletCache[cacheKey]; }
+    if (existing) return existing;
+
+    static const CGFloat kU[25] = {
+        0.000, 0.010, 0.022, 0.038, 0.060, 0.088, 0.125, 0.175, 0.235, 0.310, 0.390, 0.445,
+        0.500,
+        0.555, 0.610, 0.690, 0.765, 0.825, 0.875, 0.912, 0.940, 0.962, 0.978, 0.990, 1.000
+    };
+    static const CGFloat kV[19] = {
+        0.000, 0.012, 0.028, 0.048, 0.075, 0.110, 0.160, 0.240, 0.360,
+        0.500,
+        0.640, 0.760, 0.840, 0.890, 0.925, 0.952, 0.972, 0.988, 1.000
+    };
+    const int cols = 24;
+    const int rows = 18;
+    const size_t vCount = (size_t)((cols + 1) * (rows + 1));
+    const size_t fCount = (size_t)(cols * rows);
+
+    WCLMeshVertex *verts = (WCLMeshVertex *)calloc(vCount, sizeof(WCLMeshVertex));
+    WCLMeshFace *faces = (WCLMeshFace *)calloc(fCount, sizeof(WCLMeshFace));
+    if (!verts || !faces) {
+        if (verts) free(verts);
+        if (faces) free(faces);
+        return nil;
+    }
+
+    CGFloat qStrength = (CGFloat)sBucket / 20.0;
+    CGFloat H = 100.0;
+    CGFloat W = H * ((CGFloat)aBucket / 4.0);
+    CGFloat R = MIN(W, H) * ((CGFloat)rBucket / 10.0);
+    CGFloat hx = W * 0.5;
+    CGFloat hy = H * 0.5;
+    CGFloat bx = MAX(0.0, hx - R);
+    CGFloat by = MAX(0.0, hy - R);
+
+    // 还原视频清透浮起玻璃块折射：中心清澈微放大，左右圆弧干净折射折弯，上下边缘柔和贴边
+    CGFloat bevelX = MIN(hx * 0.34, MAX(12.0, R * 0.48));
+    CGFloat bevelY = MIN(hy * 0.24, MAX(10.0, R * 0.34));
+    CGFloat maxShiftX = 28.0 * qStrength;
+    CGFloat maxShiftY = 14.0 * qStrength;
+    CGFloat centerMag = 0.045 * qStrength;
+
+    size_t vi = 0;
+    for (int y = 0; y <= rows; y++) {
+        for (int x = 0; x <= cols; x++) {
+            CGFloat u = kU[x];
+            CGFloat v = kV[y];
+
+            CGFloat px = (u - 0.5) * W;
+            CGFloat py = (v - 0.5) * H;
+            CGFloat qx = fabs(px) - bx;
+            CGFloat qy = fabs(py) - by;
+
+            CGFloat nx = 0.0, ny = 0.0, distToEdge = 0.0;
+            if (qx > 0.0 && qy > 0.0) {
+                CGFloat len = hypot(qx, qy);
+                distToEdge = MAX(0.0, R - len);
+                if (len > 0.001) {
+                    nx = copysign(qx / len, px);
+                    ny = copysign(qy / len, py);
+                }
+            } else {
+                CGFloat dxEdge = hx - fabs(px);
+                CGFloat dyEdge = hy - fabs(py);
+                if (dxEdge < dyEdge) {
+                    distToEdge = MAX(0.0, dxEdge);
+                    nx = (px >= 0.0) ? 1.0 : -1.0;
+                } else {
+                    distToEdge = MAX(0.0, dyEdge);
+                    ny = (py >= 0.0) ? 1.0 : -1.0;
+                }
+            }
+
+            // 中央凸透镜放大
+            CGFloat su = 0.5 + (u - 0.5) * (1.0 - centerMag);
+            CGFloat sv = 0.5 + (v - 0.5) * (1.0 - centerMag);
+
+            // 左右圆弧强折射（水滴包裹相邻图标与文字）
+            if (fabs(nx) > 0.001 && distToEdge < bevelX) {
+                CGFloat tx = 1.0 - (distToEdge / MAX(bevelX, 1.0));
+                CGFloat curveX = pow(tx, 1.45);
+                su -= (nx * curveX * maxShiftX) / MAX(W, 1.0);
+            }
+            // 上下边缘贴边折射（底栏上下边沿水滴边缘自然折弯，不拉出中心图标重影）
+            if (fabs(ny) > 0.001 && distToEdge < bevelY) {
+                CGFloat ty = 1.0 - (distToEdge / MAX(bevelY, 1.0));
+                CGFloat curveY = pow(ty, 1.65);
+                sv -= (ny * curveY * maxShiftY) / MAX(H, 1.0);
+            }
+
+            verts[vi].from = CGPointMake(MAX(0.003, MIN(0.997, su)), MAX(0.003, MIN(0.997, sv)));
+            verts[vi].to.x = u;
+            verts[vi].to.y = v;
+            verts[vi].to.z = 0.0;
+            vi++;
+        }
+    }
+
+    size_t fi = 0;
+    for (int y = 0; y < rows; y++) {
+        for (int x = 0; x < cols; x++) {
+            unsigned int tl = (unsigned int)(y * (cols + 1) + x);
+            unsigned int tr = tl + 1;
+            unsigned int bl = (unsigned int)((y + 1) * (cols + 1) + x);
+            unsigned int br = bl + 1;
+            faces[fi].indices[0] = tl;
+            faces[fi].indices[1] = tr;
+            faces[fi].indices[2] = br;
+            faces[fi].indices[3] = bl;
+            faces[fi].w[0] = 0.0f;
+            faces[fi].w[1] = 0.0f;
+            faces[fi].w[2] = 0.0f;
+            faces[fi].w[3] = 0.0f;
+            fi++;
+        }
+    }
+
+    id mesh = wcl_buildMeshWithInvocation(verts, vCount, faces, fCount);
+    free(verts);
+    free(faces);
+
+    if (mesh) {
+        @synchronized (dropletCache) {
+            id raced = dropletCache[cacheKey];
+            if (raced) return raced;
+            if (dropletCache.count > 64) [dropletCache removeAllObjects];
+            dropletCache[cacheKey] = mesh;
         }
     }
     return mesh;
@@ -1208,7 +1359,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.refractionNorm = chatGlass ? MAX(0.68, norm) : MAX(0.50, norm);
     self.blurRadius = MAX(0.0, gPrefs.blurRadius);
     self.transparentMode = gPrefs.transparentMode;
-    self.meshEnabled = isInputGlass ? NO : (gPrefs.meshEnabled || chatGlass);
+    self.meshEnabled = (gPrefs.meshEnabled || chatGlass);
     self.glassTintColor = tintColor;
     if (fabs(self.refractionNorm - self.appliedRefract) > 0.005) {
         [self refreshOpticalLayers];
@@ -1248,11 +1399,8 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.cornerGlossLayer.shadowOpacity = (float)MIN(1.0, (dark ? 0.55 : 0.95) * r);
     self.cornerGlossLayer.shadowRadius = 3.0;
 
-    // 基础极细玻璃轮廓（输入框交由 135° 高光边单独绘制，避免与 clipLayer 边框叠成双层）
-    if (self.tag == kWCLInputGlassTag) {
-        self.clipLayer.borderColor = [UIColor clearColor].CGColor;
-        self.clipLayer.borderWidth = 0.0;
-    } else if (self.lensClearCenterMode) {
+    // 基础极细玻璃轮廓
+    if (self.lensClearCenterMode) {
         self.clipLayer.borderColor = dark
             ? [UIColor colorWithWhite:1.0 alpha:0.28].CGColor
             : [UIColor colorWithWhite:1.0 alpha:0.65].CGColor;
@@ -1275,8 +1423,8 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         (id)[UIColor colorWithWhite:1.0 alpha:rimPeak * 0.82].CGColor
     ];
 
-    // 极细棱镜边缘色散（冷青 -> 透明 -> 柔紫）
-    CGFloat abAlpha = (dark ? 0.22 : 0.26) * (0.55 + 0.45 * r);
+    // 棱镜边缘色散（冷青 -> 透明 -> 柔紫，强化红圈镜片内折射高光）
+    CGFloat abAlpha = (dark ? 0.34 : (self.lensClearCenterMode ? 0.52 : 0.26)) * (0.65 + 0.35 * r);
     self.chromaticRimLayer.colors = @[
         (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:abAlpha].CGColor,
         (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:0.0].CGColor,
@@ -1333,9 +1481,11 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
         if (wantMesh) {
             if (!self.appliedMeshState || sizeChanged || fabs(self.appliedMeshStrength - self.refractionNorm) > 0.04) {
-                id mesh = self.lensClearCenterMode
-                    ? wcl_cachedLensRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius)
-                    : wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius);
+                id mesh = (self.tag == kWCDSelectionLensTag)
+                    ? wcl_cachedTabLensDropletMeshForSize(self.refractionNorm, self.bounds.size, radius)
+                    : (self.lensClearCenterMode
+                        ? wcl_cachedLensRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius)
+                        : wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius));
                 if (mesh) {
                     @try {
                         [self.backdropLayer setValue:mesh forKey:@"meshTransform"];
@@ -1364,9 +1514,11 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
             if ([clsName containsString:@"BackdropView"]) {
                 if (wantMesh) {
                     if (!self.appliedMeshState || sizeChanged || fabs(self.appliedMeshStrength - self.refractionNorm) > 0.04) {
-                        id mesh = self.lensClearCenterMode
-                    ? wcl_cachedLensRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius)
-                    : wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius);
+                        id mesh = (self.tag == kWCDSelectionLensTag)
+                    ? wcl_cachedTabLensDropletMeshForSize(self.refractionNorm, self.bounds.size, radius)
+                    : (self.lensClearCenterMode
+                        ? wcl_cachedLensRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius)
+                        : wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius));
                         if (mesh) {
                             @try {
                                 [sub.layer setValue:mesh forKey:@"meshTransform"];
@@ -1400,6 +1552,40 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     }
 }
 
+- (UIBezierPath *)wcl_openSegmentPathInRect:(CGRect)rect radius:(CGFloat)r segment:(WCLBubbleSegment)seg {
+    CGFloat minX = CGRectGetMinX(rect), maxX = CGRectGetMaxX(rect);
+    CGFloat minY = CGRectGetMinY(rect), maxY = CGRectGetMaxY(rect);
+    CGFloat cr = MAX(0.0, MIN(r, MIN(CGRectGetWidth(rect), CGRectGetHeight(rect)) * 0.5));
+    UIBezierPath *p = [UIBezierPath bezierPath];
+
+    if (seg == WCLBubbleSegmentTop) {
+        // 左下 -> 左上圆角 -> 顶边 -> 右上圆角 -> 右下（底部完全开放，无横线无圆角）
+        [p moveToPoint:CGPointMake(minX, maxY)];
+        [p addLineToPoint:CGPointMake(minX, minY + cr)];
+        if (cr > 0.0) [p addArcWithCenter:CGPointMake(minX + cr, minY + cr) radius:cr startAngle:M_PI endAngle:M_PI * 1.5 clockwise:YES];
+        [p addLineToPoint:CGPointMake(maxX - cr, minY)];
+        if (cr > 0.0) [p addArcWithCenter:CGPointMake(maxX - cr, minY + cr) radius:cr startAngle:M_PI * 1.5 endAngle:M_PI * 2.0 clockwise:YES];
+        [p addLineToPoint:CGPointMake(maxX, maxY)];
+    } else if (seg == WCLBubbleSegmentMiddle) {
+        // 仅画左右两条竖边（上下完全开放）
+        [p moveToPoint:CGPointMake(minX, minY)];
+        [p addLineToPoint:CGPointMake(minX, maxY)];
+        [p moveToPoint:CGPointMake(maxX, minY)];
+        [p addLineToPoint:CGPointMake(maxX, maxY)];
+    } else if (seg == WCLBubbleSegmentBottom) {
+        // 左上 -> 左下圆角 -> 底边 -> 右下圆角 -> 右上（顶部完全开放，无横线无圆角）
+        [p moveToPoint:CGPointMake(minX, minY)];
+        [p addLineToPoint:CGPointMake(minX, maxY - cr)];
+        if (cr > 0.0) [p addArcWithCenter:CGPointMake(minX + cr, maxY - cr) radius:cr startAngle:M_PI endAngle:M_PI_2 clockwise:NO];
+        [p addLineToPoint:CGPointMake(maxX - cr, maxY)];
+        if (cr > 0.0) [p addArcWithCenter:CGPointMake(maxX - cr, maxY - cr) radius:cr startAngle:M_PI_2 endAngle:0.0 clockwise:NO];
+        [p addLineToPoint:CGPointMake(maxX, minY)];
+    } else {
+        return [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:cr];
+    }
+    return p;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (CGRectIsEmpty(self.bounds)) return;
@@ -1421,31 +1607,31 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.appliedSegmentMode = self.segmentMode;
         BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-        // 根据分段位置计算圆角掩码与裁剪扩展（把拼接缝处的边框推到 bounds 外裁掉）
         CACornerMask corners = (kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
         CGRect clipFrame = self.bounds;
         BOOL showTopGloss = YES;
         BOOL showBottomShade = YES;
         BOOL isSplit = (self.segmentMode != WCLBubbleSegmentSingle);
+        CGFloat padOut = MAX(12.0, radius + 4.0);
 
         if (self.segmentMode == WCLBubbleSegmentTop) {
             corners = (kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner);
-            clipFrame.size.height += 8.0;
+            clipFrame.size.height += padOut;
             showBottomShade = NO;
         } else if (self.segmentMode == WCLBubbleSegmentMiddle) {
             corners = 0;
-            clipFrame.origin.y -= 8.0;
-            clipFrame.size.height += 16.0;
+            clipFrame.origin.y -= padOut;
+            clipFrame.size.height += padOut * 2.0;
             showTopGloss = NO;
             showBottomShade = NO;
         } else if (self.segmentMode == WCLBubbleSegmentBottom) {
             corners = (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
-            clipFrame.origin.y -= 8.0;
-            clipFrame.size.height += 8.0;
+            clipFrame.origin.y -= padOut;
+            clipFrame.size.height += padOut;
             showTopGloss = NO;
         }
 
-        // 分段气泡开启 clipsToBounds 裁掉接缝边框，普通完整气泡保持 NO 以显示外投影
+        // 分段气泡开启 clipsToBounds 裁掉外延接缝，普通气泡保持 NO 以显示外投影
         self.clipsToBounds = isSplit;
 
         [CATransaction begin];
@@ -1471,10 +1657,10 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.bottomShadeLayer.hidden = !showBottomShade;
 
         // 仅在完整气泡或长消息上段绘制顶部左右月牙高光
-        BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
+        BOOL isInputGlass = NO;
         self.cornerGlossLayer.frame = self.clipLayer.bounds;
         self.directionalGlossLayer.frame = self.clipLayer.bounds;
-        self.cornerGlossLayer.hidden = (!showTopGloss || isInputGlass);
+        self.cornerGlossLayer.hidden = !showTopGloss;
         CGFloat w = CGRectGetWidth(self.clipLayer.bounds);
         CGFloat arcR = MAX(4.0, radius - 2.5);
         UIBezierPath *glossPath = [UIBezierPath bezierPath];
@@ -1498,7 +1684,28 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         }
         self.cornerGlossLayer.path = glossPath.CGPath;
 
-        // 135° 厚透镜边缘高光环 + 棱镜色散内环（输入框仅保留单层 135° 高光边，隐藏内圈色散环以防双层）
+        // 分段气泡改为水平渐变，消除上中下段接缝处的明暗断层；
+        // 同时降低分段高光透明度并去掉 clipLayer 叠加描边，避免左右整条竖边落在渐变峰值处显得过白
+        CGFloat screenScale = MAX([UIScreen mainScreen].scale, 2.0);
+        if (isSplit) {
+            self.rimHighlightLayer.startPoint = CGPointMake(0.0, 0.5);
+            self.rimHighlightLayer.endPoint = CGPointMake(1.0, 0.5);
+            self.rimHighlightLayer.opacity = dark ? 0.42f : 0.34f;
+            self.chromaticRimLayer.startPoint = CGPointMake(1.0, 0.5);
+            self.chromaticRimLayer.endPoint = CGPointMake(0.0, 0.5);
+            self.chromaticRimLayer.opacity = 0.55f;
+            self.clipLayer.borderWidth = 0.0;
+        } else {
+            self.rimHighlightLayer.startPoint = CGPointMake(0.0, 0.0);
+            self.rimHighlightLayer.endPoint = CGPointMake(1.0, 1.0);
+            self.rimHighlightLayer.opacity = 1.0f;
+            self.chromaticRimLayer.startPoint = CGPointMake(1.0, 0.0);
+            self.chromaticRimLayer.endPoint = CGPointMake(0.0, 1.0);
+            self.chromaticRimLayer.opacity = 1.0f;
+            self.clipLayer.borderWidth = self.lensClearCenterMode ? (1.2 / screenScale) : (1.0 / screenScale);
+        }
+
+        // 高光边框与色散内环：分段气泡使用开放路径，接缝处绝不画横线或圆弧
         CGRect rimBounds = self.clipLayer.bounds;
         self.rimHighlightLayer.frame = rimBounds;
         self.rimHighlightMask.frame = rimBounds;
@@ -1506,11 +1713,19 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.chromaticRimMask.frame = rimBounds;
         self.rimHighlightLayer.hidden = NO;
         self.chromaticRimLayer.hidden = isInputGlass;
-        CGFloat rimR = (corners == 0) ? 0.0 : radius;
+
         if (CGRectGetWidth(rimBounds) > 4.0 && CGRectGetHeight(rimBounds) > 4.0) {
-            CGFloat rimLineW = (self.lensClearCenterMode || isInputGlass) ? 1.4 : 1.15;
-            UIBezierPath *rimPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rimBounds, rimLineW * 0.5, rimLineW * 0.5)
-                                                               cornerRadius:MAX(0.0, rimR - rimLineW * 0.5)];
+            CGFloat rimLineW = isSplit ? 1.0 : ((self.lensClearCenterMode || isInputGlass) ? 1.4 : 1.15);
+            CGRect rimRect = CGRectInset(rimBounds, rimLineW * 0.5, isSplit ? 0.0 : rimLineW * 0.5);
+            if (self.segmentMode == WCLBubbleSegmentTop) {
+                rimRect.origin.y += rimLineW * 0.5;
+                rimRect.size.height -= rimLineW * 0.5;
+            } else if (self.segmentMode == WCLBubbleSegmentBottom) {
+                rimRect.size.height -= rimLineW * 0.5;
+            }
+            UIBezierPath *rimPath = [self wcl_openSegmentPathInRect:rimRect
+                                                             radius:MAX(0.0, radius - rimLineW * 0.5)
+                                                            segment:self.segmentMode];
             self.rimHighlightMask.lineWidth = rimLineW;
             self.rimHighlightMask.path = rimPath.CGPath;
 
@@ -1518,8 +1733,16 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                 self.chromaticRimMask.path = nil;
             } else {
                 CGFloat abInset = rimLineW + 0.6;
-                UIBezierPath *abPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(rimBounds, abInset, abInset)
-                                                                  cornerRadius:MAX(0.0, rimR - abInset)];
+                CGRect abRect = CGRectInset(rimBounds, abInset, isSplit ? 0.0 : abInset);
+                if (self.segmentMode == WCLBubbleSegmentTop) {
+                    abRect.origin.y += abInset;
+                    abRect.size.height -= abInset;
+                } else if (self.segmentMode == WCLBubbleSegmentBottom) {
+                    abRect.size.height -= abInset;
+                }
+                UIBezierPath *abPath = [self wcl_openSegmentPathInRect:abRect
+                                                                radius:MAX(0.0, radius - abInset)
+                                                               segment:self.segmentMode];
                 self.chromaticRimMask.lineWidth = 0.85;
                 self.chromaticRimMask.path = abPath.CGPath;
             }
@@ -1922,7 +2145,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 @end
 
 // --- Sub-page 2: 其他设置 ---
-@interface WCLOtherSettingsViewController : WCLSettingsBaseVC <UIImagePickerControllerDelegate, UINavigationControllerDelegate>
+@interface WCLOtherSettingsViewController : WCLSettingsBaseVC
 @end
 
 @implementation WCLOtherSettingsViewController
@@ -1932,35 +2155,25 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.title = @"其他设置";
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return @"全局背景";
-    if (section == 1) return @"顶栏";
+    if (section == 0) return @"顶栏";
     return @"渲染兼容";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 2) return @"「网格实时折射」默认关闭以防部分 iOS 16 设备闪退；进微信稳定后可手动开启配合「折射强度」滑块测试。";
+    if (section == 1) return @"「网格实时折射」默认关闭以防部分 iOS 16 设备闪退；进微信稳定后可手动开启配合「折射强度」滑块测试。";
     return nil;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 2;
-    if (section == 1) return 4;
+    if (section == 0) return 4;
     return 1;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 0) {
-        if (indexPath.row == 0) return [self switchCellWithTitle:@"全局背景" on:gPrefs.globalBgEnabled key:kWCLGlobalBgEnabledKey];
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-        cell.textLabel.text = @"选择背景图片";
-        cell.detailTextLabel.text = wcl_globalBgImage() ? @"已选择" : @"未选择";
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        return cell;
-    }
-    if (indexPath.section == 1) {
         if (indexPath.row == 0) return [self switchCellWithTitle:@"顶栏背景隐藏" on:gPrefs.navHideBg key:kWCLNavHideBgKey];
         if (indexPath.row == 1) return [self switchCellWithTitle:@"顶栏渐变" on:gPrefs.navGradient key:kWCLNavGradientKey];
         if (indexPath.row == 2) return [self switchCellWithTitle:@"顶栏玻璃化" on:gPrefs.navGlassify key:kWCLNavGlassifyKey];
@@ -1971,53 +2184,11 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section == 0 && indexPath.row == 1) {
-        if (wcl_globalBgImage()) {
-            UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"全局背景图片" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-            [sheet addAction:[UIAlertAction actionWithTitle:@"重新选择图片" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-                [self wcl_presentImagePicker];
-            }]];
-            [sheet addAction:[UIAlertAction actionWithTitle:@"移除背景图片" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
-                wcl_saveGlobalBgImage(nil);
-                wcl_notifyChanged();
-                [self.tableView reloadData];
-            }]];
-            [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-            [self presentViewController:sheet animated:YES completion:nil];
-        } else {
-            [self wcl_presentImagePicker];
-        }
-    }
-}
-
-- (void)wcl_presentImagePicker {
-    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary]) return;
-    @try {
-        UIImagePickerController *picker = [[UIImagePickerController alloc] init];
-        picker.sourceType = UIImagePickerControllerSourceTypePhotoLibrary;
-        picker.delegate = self;
-        [self presentViewController:picker animated:YES completion:nil];
-    } @catch (NSException *e) {}
-}
-
-- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> *)info {
-    UIImage *img = info[UIImagePickerControllerOriginalImage];
-    if (img) {
-        wcl_saveGlobalBgImage(img);
-        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kWCLGlobalBgEnabledKey];
-        wcl_notifyChanged();
-        [self.tableView reloadData];
-    }
-    [picker dismissViewControllerAnimated:YES completion:nil];
-}
-
-- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
-    [picker dismissViewControllerAnimated:YES completion:nil];
 }
 
 @end
 
-// --- Main Page: 液态玻璃 3.2 ---
+// --- Main Page: 液态玻璃 3.3 ---
 @interface WCLGlassSettingsViewController : WCLSettingsBaseVC
 @end
 
@@ -2040,9 +2211,17 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
     UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 4, header.bounds.size.width - 32, 42)];
     titleLbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    titleLbl.text = @"液态玻璃 3.2";
     titleLbl.textAlignment = NSTextAlignmentCenter;
-    titleLbl.font = [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold];
+    NSMutableAttributedString *titleAttr = [[NSMutableAttributedString alloc] initWithString:@"液态玻璃 3.3"
+                                                                                attributes:@{
+        NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
+    }];
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v9"
+                                                                      attributes:@{
+        NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
+        NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
+    }]];
+    titleLbl.attributedText = titleAttr;
     [header addSubview:titleLbl];
 
     UILabel *tipLbl = [[UILabel alloc] initWithFrame:CGRectMake(24, 50, header.bounds.size.width - 48, 38)];
@@ -2061,7 +2240,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 - (void)wcl_resetTapped {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"恢复默认参数"
-                                                                   message:@"将恢复为「液态玻璃 3.2」默认配色与滑块数值。"
+                                                                   message:@"将恢复为「液态玻璃 3.3」默认配色与滑块数值。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"重置" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
@@ -4575,11 +4754,19 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
         glass.capsuleMode = YES;
         glass.maxCornerRadius = 22.0;
         glass.enableShadow = YES;
+        glass.lensClearCenterMode = YES;
         [self insertSubview:glass atIndex:0];
     }
     if (glass.hidden) glass.hidden = NO;
 
-    [glass syncWithGlobalParams:wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, wcl_chromeGlassAlpha())];
+    glass.lensClearCenterMode = YES;
+    UIColor *inputCrystalTint = wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, 0.08);
+    [glass syncWithGlobalParams:inputCrystalTint];
+    glass.refractionNorm = 0.85;
+    glass.blurRadius = 0.0;
+    glass.transparentMode = YES;
+    glass.meshEnabled = YES;
+    [glass applyBackdropEffectsIfNeeded];
     CGRect target = self.bounds;
     if (!CGRectEqualToRect(glass.frame, target)) {
         glass.frame = target;
@@ -5323,12 +5510,15 @@ static void wcl_updateVoiceTransGlass(UIView *cellView, UIView *voiceBgImg, CGRe
     wcl_removeVoiceTransGlasses(cellView, glass, 0);
 
     if (glass.hidden) glass.hidden = NO;
+    glass.lensClearCenterMode = YES;
+    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, gPrefs.bubbleBgAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.72, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(1.2, MIN(4.0, gPrefs.blurRadius));
+    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
+    glass.blurRadius = 0.0;
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = 20.0;
     glass.segmentMode = WCLBubbleSegmentSingle;
@@ -5443,12 +5633,15 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     }
     if (glass.hidden) glass.hidden = NO;
 
+    glass.lensClearCenterMode = YES;
+    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, gPrefs.bubbleBgAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, gPrefs.bubbleBgAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.72, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(1.2, MIN(4.0, gPrefs.blurRadius));
+    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
+    glass.blurRadius = 0.0;
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = isPay ? 22.0 : 20.0;
     [glass applyBackdropEffectsIfNeeded];
@@ -6082,7 +6275,7 @@ static void wcl_reloadTableData(id self, SEL _cmd) {
             [cellCls respondsToSelector:cellSel] &&
             [tableMgr respondsToSelector:insertSecSel]) {
             id section = ((id (*)(id, SEL))objc_msgSend)(secCls, secSel);
-            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.2");
+            id cell = ((id (*)(id, SEL, SEL, id, NSString *))objc_msgSend)(cellCls, cellSel, @selector(wcl_openSettingsFromWeChat), self, @"液态玻璃 3.3");
             if (section && cell && [section respondsToSelector:addCellSel]) {
                 objc_setAssociatedObject(section, &kWCLSectionTagKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 ((void (*)(id, SEL, id))objc_msgSend)(section, addCellSel, cell);
