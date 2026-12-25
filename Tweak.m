@@ -2216,7 +2216,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v11"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v12"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -3237,6 +3237,60 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     return [sysButtons sortedArrayUsingComparator:sortByX];
 }
 
+static void wcd_alignButtonsToFloatingBar(UITabBar *tabBar, WCDFloatingTabBarView *floatingView, NSArray<UIView *> *activeButtons) {
+    if (!tabBar || !floatingView || CGRectIsEmpty(floatingView.frame)) return;
+    if (!activeButtons) activeButtons = wcd_collectActiveTabButtons(tabBar, nil);
+    if (activeButtons.count < 2) return;
+
+    CGRect pillFrame = floatingView.frame;
+    if (CGRectGetWidth(pillFrame) <= 80.0) return;
+
+    CGFloat pad = 4.0;
+    CGFloat innerW = CGRectGetWidth(pillFrame) - pad * 2.0;
+    CGFloat slotW = innerW / (CGFloat)activeButtons.count;
+
+    for (NSInteger i = 0; i < (NSInteger)activeButtons.count; i++) {
+        UIView *btn = activeButtons[i];
+        CGFloat slotX = CGRectGetMinX(pillFrame) + pad + i * slotW;
+        CGFloat targetMidX = slotX + slotW * 0.5;
+        if (CGAffineTransformIsIdentity(btn.transform)) {
+            CGRect bf = btn.frame;
+            CGRect targetFrame = CGRectMake(round(slotX), bf.origin.y, round(slotW), bf.size.height);
+            if (fabs(bf.origin.x - targetFrame.origin.x) > 0.5 || fabs(bf.size.width - targetFrame.size.width) > 0.5) {
+                btn.frame = targetFrame;
+                [btn setNeedsLayout];
+                [btn layoutIfNeeded];
+            }
+        } else {
+            CGPoint c = btn.center;
+            if (fabs(c.x - targetMidX) > 0.5) {
+                c.x = targetMidX;
+                btn.center = c;
+            }
+        }
+    }
+}
+
+static void (*orig_mmTabBarLayoutSubviews)(id, SEL) = NULL;
+static void wcd_mmTabBarLayoutSubviews(UITabBar *self, SEL _cmd) {
+    if (orig_mmTabBarLayoutSubviews) orig_mmTabBarLayoutSubviews(self, _cmd);
+    if (!wcd_isWeChatMainTabBar(self) || CGRectIsEmpty(self.bounds)) return;
+    WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
+    if (!floatingView) return;
+    NSArray<UIView *> *activeButtons = wcd_collectActiveTabButtons(self, nil);
+    wcd_alignButtonsToFloatingBar(self, floatingView, activeButtons);
+    if (!floatingView.isDragging && !floatingView.isAnimatingTransition) {
+        NSInteger count = activeButtons.count > 0 ? (NSInteger)activeButtons.count : (NSInteger)self.items.count;
+        NSInteger idx = wcd_selectedIndexForTabBar(self);
+        CGRect btnRectInGlass = CGRectZero;
+        if (idx >= 0 && idx < (NSInteger)activeButtons.count) {
+            UIView *selectedBtn = activeButtons[idx];
+            btnRectInGlass = [selectedBtn.superview convertRect:selectedBtn.frame toView:floatingView];
+        }
+        [floatingView moveIndicatorToButtonRect:btnRectInGlass index:idx count:(count > 0 ? count : 4) animated:NO];
+    }
+}
+
 @implementation UITabBar (WCDFloatingGlass)
 
 - (void)wcd_layoutSubviews {
@@ -3354,31 +3408,8 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     if (!CGRectEqualToRect(floatingView.frame, pillFrame)) {
         floatingView.frame = pillFrame;
     }
-    // 将所有底栏图标均匀排布并严格居中在悬浮底栏内部槽位，确保左右两端图标位于滑块正中心
-    if (activeButtons.count >= 2 && CGRectGetWidth(pillFrame) > 80.0) {
-        CGFloat pad = 4.0;
-        CGFloat innerW = CGRectGetWidth(pillFrame) - pad * 2.0;
-        CGFloat slotW = innerW / (CGFloat)activeButtons.count;
-        for (NSInteger i = 0; i < (NSInteger)activeButtons.count; i++) {
-            UIView *btn = activeButtons[i];
-            CGFloat slotX = CGRectGetMinX(pillFrame) + pad + i * slotW;
-            CGFloat targetMidX = slotX + slotW * 0.5;
-            if (CGAffineTransformIsIdentity(btn.transform)) {
-                CGRect bf = btn.frame;
-                CGRect targetFrame = CGRectMake(round(slotX), bf.origin.y, round(slotW), bf.size.height);
-                if (fabs(bf.origin.x - targetFrame.origin.x) > 0.5 || fabs(bf.size.width - targetFrame.size.width) > 0.5) {
-                    btn.frame = targetFrame;
-                    [btn setNeedsLayout];
-                }
-            } else {
-                CGPoint c = btn.center;
-                if (fabs(c.x - targetMidX) > 0.5) {
-                    c.x = targetMidX;
-                    btn.center = c;
-                }
-            }
-        }
-    }
+    // 将所有底栏图标均匀排布并严格居中在悬浮底栏内部槽位，确保4个图标均位于滑块正中心
+    wcd_alignButtonsToFloatingBar(self, floatingView, activeButtons);
     if (self.subviews.firstObject != floatingView) {
         [self sendSubviewToBack:floatingView];
     }
@@ -6506,6 +6537,10 @@ static void wcl_initHooks(void) {
         Class tabBarClass = [UITabBar class];
         WCDSwizzleInstanceMethod(tabBarClass, @selector(layoutSubviews), @selector(wcd_layoutSubviews));
         WCDSwizzleInstanceMethod(tabBarClass, @selector(setSelectedItem:), @selector(wcd_setSelectedItem:));
+        Class mmTabBarCls = NSClassFromString(@"MMTabBar");
+        if (mmTabBarCls && wcl_classDefinesOwnMethod(mmTabBarCls, @selector(layoutSubviews))) {
+            wcl_hookVoidNoArgMethod("MMTabBar", @selector(layoutSubviews), (IMP)wcd_mmTabBarLayoutSubviews, (IMP *)&orig_mmTabBarLayoutSubviews);
+        }
 
         // 2. 主页 Tab 控制器（全局背景 + 主页顶栏透明 + 顶栏渐变）
         wcl_hookVoidNoArgMethod("UINavigationBar", @selector(layoutSubviews), (IMP)wcl_navBarLayoutSubviews, (IMP *)&orig_navBarLayoutSubviews);
