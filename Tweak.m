@@ -2580,11 +2580,77 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 悬浮底栏保持完整平滑胶囊轮廓（不做上下矩形挖空，让底栏自然延伸至滑块上下边缘并由镜片折射）
+// 辅助：构建在滑块位置平滑上下内缩（收腰）的连续胶囊路径，左右两端保持平直圆弧不变形
+- (UIBezierPath *)wcd_pinchedCapsulePathInRect:(CGRect)rect centerX:(CGFloat)cx halfSpan:(CGFloat)halfSpan pinchDepth:(CGFloat)pinchY {
+    CGFloat minX = CGRectGetMinX(rect);
+    CGFloat maxX = CGRectGetMaxX(rect);
+    CGFloat minY = CGRectGetMinY(rect);
+    CGFloat maxY = CGRectGetMaxY(rect);
+    CGFloat H = maxY - minY;
+    CGFloat R = H * 0.5;
+    CGFloat leftFlat = minX + R;
+    CGFloat rightFlat = maxX - R;
+
+    if (pinchY <= 0.05 || rightFlat <= leftFlat + 2.0) {
+        return [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:R];
+    }
+
+    UIBezierPath *path = [UIBezierPath bezierPath];
+    // 1. 左侧半圆（从左下到左上）
+    [path addArcWithCenter:CGPointMake(leftFlat, minY + R)
+                    radius:R
+                startAngle:M_PI_2
+                  endAngle:M_PI * 1.5
+                 clockwise:YES];
+
+    // 2. 顶部边缘：在滑块位置 cx 处平滑向下内缩（余弦钟形曲线，两端切线水平无折角）
+    const int steps = 48;
+    for (int i = 1; i <= steps; i++) {
+        CGFloat x = leftFlat + (rightFlat - leftFlat) * ((CGFloat)i / (CGFloat)steps);
+        CGFloat d = fabs(x - cx);
+        CGFloat offset = 0.0;
+        if (d < halfSpan) {
+            // 靠近左右端点时平滑衰减，确保左右圆弧衔接处绝对平直
+            CGFloat edgeFade = MIN(1.0, MIN(x - leftFlat, rightFlat - x) / 10.0);
+            CGFloat t = d / MAX(halfSpan, 1.0);
+            CGFloat bell = 0.5 * (1.0 + cos(M_PI * t));
+            offset = pinchY * bell * MAX(0.0, edgeFade);
+        }
+        [path addLineToPoint:CGPointMake(x, minY + offset)];
+    }
+
+    // 3. 右侧半圆（从右上到右下）
+    [path addArcWithCenter:CGPointMake(rightFlat, minY + R)
+                    radius:R
+                startAngle:-M_PI_2
+                  endAngle:M_PI_2
+                 clockwise:YES];
+
+    // 4. 底部边缘：在滑块位置 cx 处对称平滑向上内缩
+    for (int i = 1; i <= steps; i++) {
+        CGFloat x = rightFlat - (rightFlat - leftFlat) * ((CGFloat)i / (CGFloat)steps);
+        CGFloat d = fabs(x - cx);
+        CGFloat offset = 0.0;
+        if (d < halfSpan) {
+            CGFloat edgeFade = MIN(1.0, MIN(x - leftFlat, rightFlat - x) / 10.0);
+            CGFloat t = d / MAX(halfSpan, 1.0);
+            CGFloat bell = 0.5 * (1.0 + cos(M_PI * t));
+            offset = pinchY * bell * MAX(0.0, edgeFade);
+        }
+        [path addLineToPoint:CGPointMake(x, maxY - offset)];
+    }
+
+    [path closePath];
+    return path;
+}
+
+// 悬浮底栏在滑块所在位置平滑上下内缩（收腰），其余部分与左右两端保持原样不变
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
+    CGFloat W = CGRectGetWidth(self.bounds);
     CGFloat H = CGRectGetHeight(self.bounds);
     CGFloat R = H * 0.5;
+    CGFloat act = MAX(0.0, MIN(1.25, self.activeProgress));
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -2597,11 +2663,23 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     self.outerMaskLayer.frame = self.outerGlass.bounds;
     self.outerBorderLayer.frame = self.bounds;
 
-    UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
-    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
-    self.outerMaskLayer.path = fullPath.CGPath;
-    self.outerGlass.layer.mask = self.outerMaskLayer;
-    self.outerBorderLayer.path = borderPath.CGPath;
+    if (act <= 0.01) {
+        UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
+        UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
+        self.outerMaskLayer.path = fullPath.CGPath;
+        self.outerGlass.layer.mask = self.outerMaskLayer;
+        self.outerBorderLayer.path = borderPath.CGPath;
+    } else {
+        CGFloat halfSpan = MAX(36.0, lensW * 0.58);
+        CGFloat cx = MAX(R, MIN(W - R, self.lensCenterX));
+        CGFloat pinchY = 7.5 * act;
+
+        UIBezierPath *maskPath = [self wcd_pinchedCapsulePathInRect:self.bounds centerX:cx halfSpan:halfSpan pinchDepth:pinchY];
+        UIBezierPath *borderPath = [self wcd_pinchedCapsulePathInRect:CGRectInset(self.bounds, 0.5, 0.5) centerX:cx halfSpan:halfSpan pinchDepth:pinchY];
+        self.outerMaskLayer.path = maskPath.CGPath;
+        self.outerGlass.layer.mask = self.outerMaskLayer;
+        self.outerBorderLayer.path = borderPath.CGPath;
+    }
 
     [CATransaction commit];
 }
