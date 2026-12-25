@@ -2216,7 +2216,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v9"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v10"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2596,29 +2596,24 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 激活时将底层悬浮底栏明显变矮内缩（保持笔直标准胶囊形态），与放大浮出的通透镜片形成鲜明层次感
+// 按住/拖动时悬浮底栏保持高低不变（不做上下变矮内缩）
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
-    CGFloat act = MAX(0.0, MIN(1.25, self.activeProgress));
-    CGFloat insetX = 6.5 * act;
-    CGFloat insetY = 7.5 * act;
-    CGRect shrunkRect = CGRectInset(self.bounds, insetX, insetY);
-    if (CGRectGetWidth(shrunkRect) < 20.0 || CGRectGetHeight(shrunkRect) < 20.0) {
-        shrunkRect = self.bounds;
-    }
-    CGFloat R = CGRectGetHeight(shrunkRect) * 0.5;
+    CGFloat R = CGRectGetHeight(self.bounds) * 0.5;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    self.outerGlass.frame = shrunkRect;
-    self.outerGlass.maxCornerRadius = R;
-    [self.outerGlass layoutIfNeeded];
+    if (!CGRectEqualToRect(self.outerGlass.frame, self.bounds)) {
+        self.outerGlass.frame = self.bounds;
+        self.outerGlass.maxCornerRadius = R;
+        [self.outerGlass layoutIfNeeded];
+    }
 
     self.outerMaskLayer.frame = self.outerGlass.bounds;
     UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.outerGlass.bounds cornerRadius:R];
     self.outerMaskLayer.path = fullPath.CGPath;
 
     self.outerBorderLayer.frame = self.bounds;
-    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(shrunkRect, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
+    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
     self.outerBorderLayer.path = borderPath.CGPath;
     [CATransaction commit];
 }
@@ -3223,7 +3218,7 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
     }
 
     CGFloat barHeight = 56.0;
-    CGFloat horizontalMargin = 12.0;
+    CGFloat horizontalMargin = 22.0;
     CGFloat y;
     if (!CGRectIsNull(itemUnion) && CGRectGetHeight(itemUnion) >= 34.0 && CGRectGetHeight(itemUnion) <= 72.0) {
         barHeight = MAX(52.0, MIN(60.0, CGRectGetHeight(itemUnion) + 8.0));
@@ -3240,6 +3235,21 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
 
     if (!CGRectEqualToRect(floatingView.frame, pillFrame)) {
         floatingView.frame = pillFrame;
+    }
+    // 将所有底栏图标均匀居中排布在悬浮底栏内部槽位，确保最左与最右图标严格位于滑块正中
+    if (activeButtons.count >= 2 && CGRectGetWidth(pillFrame) > 80.0) {
+        CGFloat pad = 4.0;
+        CGFloat innerW = CGRectGetWidth(pillFrame) - pad * 2.0;
+        CGFloat slotW = innerW / (CGFloat)activeButtons.count;
+        for (NSInteger i = 0; i < (NSInteger)activeButtons.count; i++) {
+            UIView *btn = activeButtons[i];
+            CGFloat targetMidX = CGRectGetMinX(pillFrame) + pad + (i + 0.5) * slotW;
+            CGPoint c = btn.center;
+            if (fabs(c.x - targetMidX) > 0.5) {
+                c.x = targetMidX;
+                btn.center = c;
+            }
+        }
     }
     if (self.subviews.firstObject != floatingView) {
         [self sendSubviewToBack:floatingView];
