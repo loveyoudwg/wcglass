@@ -2711,7 +2711,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.outerBorderLayer.path = borderPath.CGPath;
     } else {
         // 严格收紧影响宽度到滑块自身范围内，避免滑块滑动时两侧底栏被牵连向中间内缩
-        CGFloat halfSpan = MAX(28.0, lensW * 0.44);
+        CGFloat halfSpan = MIN(lensW * 0.50, MAX(28.0, lensW * 0.49));
         CGFloat cx = MAX(R * 0.85, MIN(W - R * 0.85, self.lensCenterX));
         CGFloat pinchY = 7.0 * act;
 
