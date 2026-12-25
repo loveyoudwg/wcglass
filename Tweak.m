@@ -940,6 +940,156 @@ static id wcl_cachedLensRefractionMeshForSize(CGFloat strength, CGSize size, CGF
     return mesh;
 }
 
+// 专用于底栏悬浮滑块水滴镜片（iOS 26 液态玻璃质感）：
+// 高精度 24x18 网格，中央凸透镜清晰放大，左右圆弧强折射包裹相邻图标，上下边缘全幅折射底栏边界且无图标重影
+static id wcl_cachedTabLensDropletMeshForSize(CGFloat strength, CGSize size, CGFloat cornerRadius) {
+    if (strength <= 0.01 || size.width < 12.0 || size.height < 12.0) return nil;
+    NSInteger sBucket = (NSInteger)lround(MAX(0.0, MIN(1.0, strength)) * 20.0);
+    if (sBucket <= 0) return nil;
+
+    CGFloat aspect = MAX(0.35, MIN(10.0, size.width / MAX(size.height, 1.0)));
+    NSInteger aBucket = (NSInteger)lround(aspect * 4.0);
+    CGFloat rRatio = MAX(0.10, MIN(0.50, cornerRadius / MAX(MIN(size.width, size.height), 1.0)));
+    NSInteger rBucket = (NSInteger)lround(rRatio * 10.0);
+    NSNumber *cacheKey = @((3 << 24) | (sBucket << 16) | (aBucket << 8) | rBucket);
+
+    static NSMutableDictionary<NSNumber *, id> *dropletCache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ dropletCache = [NSMutableDictionary dictionary]; });
+
+    id existing = nil;
+    @synchronized (dropletCache) { existing = dropletCache[cacheKey]; }
+    if (existing) return existing;
+
+    static const CGFloat kU[25] = {
+        0.000, 0.010, 0.022, 0.038, 0.060, 0.088, 0.125, 0.175, 0.235, 0.310, 0.390, 0.445,
+        0.500,
+        0.555, 0.610, 0.690, 0.765, 0.825, 0.875, 0.912, 0.940, 0.962, 0.978, 0.990, 1.000
+    };
+    static const CGFloat kV[19] = {
+        0.000, 0.012, 0.028, 0.048, 0.075, 0.110, 0.160, 0.240, 0.360,
+        0.500,
+        0.640, 0.760, 0.840, 0.890, 0.925, 0.952, 0.972, 0.988, 1.000
+    };
+    const int cols = 24;
+    const int rows = 18;
+    const size_t vCount = (size_t)((cols + 1) * (rows + 1));
+    const size_t fCount = (size_t)(cols * rows);
+
+    WCLMeshVertex *verts = (WCLMeshVertex *)calloc(vCount, sizeof(WCLMeshVertex));
+    WCLMeshFace *faces = (WCLMeshFace *)calloc(fCount, sizeof(WCLMeshFace));
+    if (!verts || !faces) {
+        if (verts) free(verts);
+        if (faces) free(faces);
+        return nil;
+    }
+
+    CGFloat qStrength = (CGFloat)sBucket / 20.0;
+    CGFloat H = 100.0;
+    CGFloat W = H * ((CGFloat)aBucket / 4.0);
+    CGFloat R = MIN(W, H) * ((CGFloat)rBucket / 10.0);
+    CGFloat hx = W * 0.5;
+    CGFloat hy = H * 0.5;
+    CGFloat bx = MAX(0.0, hx - R);
+    CGFloat by = MAX(0.0, hy - R);
+
+    // 左右圆弧强包裹折射 + 上下边缘贴边折射（避免拉出中心图标重影）
+    CGFloat bevelX = MIN(hx * 0.44, MAX(14.0, R * 0.58));
+    CGFloat bevelY = MIN(hy * 0.30, MAX(12.0, R * 0.40));
+    CGFloat maxShiftX = 36.0 * qStrength;
+    CGFloat maxShiftY = 17.5 * qStrength;
+    CGFloat centerMag = 0.08 * qStrength;
+
+    size_t vi = 0;
+    for (int y = 0; y <= rows; y++) {
+        for (int x = 0; x <= cols; x++) {
+            CGFloat u = kU[x];
+            CGFloat v = kV[y];
+
+            CGFloat px = (u - 0.5) * W;
+            CGFloat py = (v - 0.5) * H;
+            CGFloat qx = fabs(px) - bx;
+            CGFloat qy = fabs(py) - by;
+
+            CGFloat nx = 0.0, ny = 0.0, distToEdge = 0.0;
+            if (qx > 0.0 && qy > 0.0) {
+                CGFloat len = hypot(qx, qy);
+                distToEdge = MAX(0.0, R - len);
+                if (len > 0.001) {
+                    nx = copysign(qx / len, px);
+                    ny = copysign(qy / len, py);
+                }
+            } else {
+                CGFloat dxEdge = hx - fabs(px);
+                CGFloat dyEdge = hy - fabs(py);
+                if (dxEdge < dyEdge) {
+                    distToEdge = MAX(0.0, dxEdge);
+                    nx = (px >= 0.0) ? 1.0 : -1.0;
+                } else {
+                    distToEdge = MAX(0.0, dyEdge);
+                    ny = (py >= 0.0) ? 1.0 : -1.0;
+                }
+            }
+
+            // 中央凸透镜放大
+            CGFloat su = 0.5 + (u - 0.5) * (1.0 - centerMag);
+            CGFloat sv = 0.5 + (v - 0.5) * (1.0 - centerMag);
+
+            // 左右圆弧强折射（水滴包裹相邻图标与文字）
+            if (fabs(nx) > 0.001 && distToEdge < bevelX) {
+                CGFloat tx = 1.0 - (distToEdge / MAX(bevelX, 1.0));
+                CGFloat curveX = pow(tx, 1.45);
+                su -= (nx * curveX * maxShiftX) / MAX(W, 1.0);
+            }
+            // 上下边缘贴边折射（底栏上下边沿水滴边缘自然折弯，不拉出中心图标重影）
+            if (fabs(ny) > 0.001 && distToEdge < bevelY) {
+                CGFloat ty = 1.0 - (distToEdge / MAX(bevelY, 1.0));
+                CGFloat curveY = pow(ty, 1.65);
+                sv -= (ny * curveY * maxShiftY) / MAX(H, 1.0);
+            }
+
+            verts[vi].from = CGPointMake(MAX(0.003, MIN(0.997, su)), MAX(0.003, MIN(0.997, sv)));
+            verts[vi].to.x = u;
+            verts[vi].to.y = v;
+            verts[vi].to.z = 0.0;
+            vi++;
+        }
+    }
+
+    size_t fi = 0;
+    for (int y = 0; y < rows; y++) {
+        for (int x = 0; x < cols; x++) {
+            unsigned int tl = (unsigned int)(y * (cols + 1) + x);
+            unsigned int tr = tl + 1;
+            unsigned int bl = (unsigned int)((y + 1) * (cols + 1) + x);
+            unsigned int br = bl + 1;
+            faces[fi].indices[0] = tl;
+            faces[fi].indices[1] = tr;
+            faces[fi].indices[2] = br;
+            faces[fi].indices[3] = bl;
+            faces[fi].w[0] = 0.0f;
+            faces[fi].w[1] = 0.0f;
+            faces[fi].w[2] = 0.0f;
+            faces[fi].w[3] = 0.0f;
+            fi++;
+        }
+    }
+
+    id mesh = wcl_buildMeshWithInvocation(verts, vCount, faces, fCount);
+    free(verts);
+    free(faces);
+
+    if (mesh) {
+        @synchronized (dropletCache) {
+            id raced = dropletCache[cacheKey];
+            if (raced) return raced;
+            if (dropletCache.count > 64) [dropletCache removeAllObjects];
+            dropletCache[cacheKey] = mesh;
+        }
+    }
+    return mesh;
+}
+
 #pragma mark - View B: WCLLiquidCapsuleView (CABackdropLayer + 弯月折射)
 
 static id wcl_createCAFilter(NSString *name) {
@@ -1331,9 +1481,11 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
         if (wantMesh) {
             if (!self.appliedMeshState || sizeChanged || fabs(self.appliedMeshStrength - self.refractionNorm) > 0.04) {
-                id mesh = self.lensClearCenterMode
-                    ? wcl_cachedLensRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius)
-                    : wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius);
+                id mesh = (self.tag == kWCDSelectionLensTag)
+                    ? wcl_cachedTabLensDropletMeshForSize(self.refractionNorm, self.bounds.size, radius)
+                    : (self.lensClearCenterMode
+                        ? wcl_cachedLensRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius)
+                        : wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius));
                 if (mesh) {
                     @try {
                         [self.backdropLayer setValue:mesh forKey:@"meshTransform"];
@@ -1362,9 +1514,11 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
             if ([clsName containsString:@"BackdropView"]) {
                 if (wantMesh) {
                     if (!self.appliedMeshState || sizeChanged || fabs(self.appliedMeshStrength - self.refractionNorm) > 0.04) {
-                        id mesh = self.lensClearCenterMode
-                    ? wcl_cachedLensRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius)
-                    : wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius);
+                        id mesh = (self.tag == kWCDSelectionLensTag)
+                    ? wcl_cachedTabLensDropletMeshForSize(self.refractionNorm, self.bounds.size, radius)
+                    : (self.lensClearCenterMode
+                        ? wcl_cachedLensRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius)
+                        : wcl_cachedRefractionMeshForSize(self.refractionNorm, self.bounds.size, radius));
                         if (mesh) {
                             @try {
                                 [sub.layer setValue:mesh forKey:@"meshTransform"];
@@ -2476,13 +2630,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
     }
 
-    // 等比例放大：激活态放大约 1.36x（宽椭圆大水滴，配合底层底栏微缩变矮，上下明显突出约 9pt）
-    CGFloat scale = 1.0 + 0.36 * act;
-    CGFloat curW = baseW * scale;
-    CGFloat curH = baseH * scale;
+    // iOS 26 饱满水滴放大比例：上下突出底栏约 9~11pt，形成厚重液态玻璃透镜轮廓
+    CGFloat scaleW = 1.0 + 0.38 * act;
+    CGFloat scaleH = 1.0 + 0.44 * act;
+    CGFloat curW = baseW * scaleW;
+    CGFloat curH = baseH * scaleH;
 
-    CGFloat innerMinX = pad - 6.0 * MAX(0.0, act);
-    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + 6.0 * MAX(0.0, act);
+    CGFloat innerMinX = pad - 8.0 * MAX(0.0, act);
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + 8.0 * MAX(0.0, act);
     curW = MIN(curW, innerMaxX - innerMinX);
 
     CGFloat curX = self.lensCenterX - curW * 0.5;
@@ -2495,10 +2650,10 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         ? [self convertRect:localRect toView:self.selectionLens.superview]
         : localRect;
 
-    // 激活态镜片极度通透无雾（0.015），静息态清透微灰
+    // 激活态镜片极度通透无雾，静息态清透微灰
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     UIColor *lensTint = isFloatingLens
-        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.02] : [UIColor colorWithWhite:1.0 alpha:0.015])
+        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.03] : [UIColor colorWithWhite:1.0 alpha:0.015])
         : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.10] : [UIColor colorWithWhite:0.0 alpha:0.05]);
     self.selectionLens.glassTintColor = lensTint;
     self.selectionLens.refractionNorm = isFloatingLens ? 1.0 : 0.78;
@@ -2511,7 +2666,6 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.selectionLens.appliedMeshState = NO;
     }
 
-    // 保持滑块内部通透干净，移除人工灰白镂空环，让底栏上下边缘自然透过镜片折射
     if (self.selectionLens.tintOverlayLayer.mask) {
         self.selectionLens.tintOverlayLayer.mask = nil;
     }
@@ -2519,6 +2673,112 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens layoutIfNeeded];
     [self.selectionLens applyBackdropEffectsIfNeeded];
+
+    // 还原 iOS 26 滑块上下边缘全幅液态玻璃折射暗带 + 双层高光焦散脊线
+    CALayer *clipL = self.selectionLens.clipLayer;
+    if (clipL && !CGRectIsEmpty(clipL.bounds)) {
+        CGFloat clW = CGRectGetWidth(clipL.bounds);
+        CGFloat clH = CGRectGetHeight(clipL.bounds);
+        CGFloat clR = clH * 0.5;
+        CGFloat visAct = MAX(0.0, MIN(1.0, act));
+        CGFloat screenScale = MAX([UIScreen mainScreen].scale, 2.0);
+
+        // 1) 上下贴边折射槽带（横跨整个滑块顶部与底部平直区域，紧贴上下外缘）
+        CAShapeLayer *edgeBand = (CAShapeLayer *)[clipL valueForKey:@"wcd_dropletEdgeBand"];
+        if (!edgeBand) {
+            edgeBand = [CAShapeLayer layer];
+            edgeBand.contentsScale = screenScale;
+            edgeBand.zPosition = 20;
+            [clipL setValue:edgeBand forKey:@"wcd_dropletEdgeBand"];
+            [clipL addSublayer:edgeBand];
+        }
+        // 2) 上下内侧明亮高光焦散脊线（折射出的底栏高亮边缘）
+        CAShapeLayer *causticRidge = (CAShapeLayer *)[clipL valueForKey:@"wcd_dropletCausticRidge"];
+        if (!causticRidge) {
+            causticRidge = [CAShapeLayer layer];
+            causticRidge.fillColor = [UIColor clearColor].CGColor;
+            causticRidge.lineCap = kCALineCapRound;
+            causticRidge.shadowColor = [UIColor whiteColor].CGColor;
+            causticRidge.shadowOffset = CGSizeZero;
+            causticRidge.contentsScale = screenScale;
+            causticRidge.zPosition = 21;
+            [clipL setValue:causticRidge forKey:@"wcd_dropletCausticRidge"];
+            [clipL addSublayer:causticRidge];
+        }
+        // 3) 激活态外圈强高光玻璃外缘
+        CAShapeLayer *outerSpecRim = (CAShapeLayer *)[clipL valueForKey:@"wcd_dropletOuterSpecRim"];
+        if (!outerSpecRim) {
+            outerSpecRim = [CAShapeLayer layer];
+            outerSpecRim.fillColor = [UIColor clearColor].CGColor;
+            outerSpecRim.shadowColor = [UIColor whiteColor].CGColor;
+            outerSpecRim.shadowOffset = CGSizeZero;
+            outerSpecRim.contentsScale = screenScale;
+            outerSpecRim.zPosition = 22;
+            [clipL setValue:outerSpecRim forKey:@"wcd_dropletOuterSpecRim"];
+            [clipL addSublayer:outerSpecRim];
+        }
+
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if (visAct <= 0.02) {
+            edgeBand.opacity = 0.0f;
+            causticRidge.opacity = 0.0f;
+            outerSpecRim.opacity = 0.0f;
+        } else {
+            // 横向覆盖滑块上下整个平直边缘区域（贴近左右圆弧起点）
+            CGFloat flatSpan = MAX(18.0, clW - clR * 1.18);
+            CGFloat bandX = (clW - flatSpan) * 0.5;
+            CGFloat bandInsetY = 2.6;
+            CGFloat bandH = MAX(4.2, MIN(7.2, clH * 0.088));
+
+            UIBezierPath *bandPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bandX, bandInsetY, flatSpan, bandH)
+                                                                cornerRadius:bandH * 0.5];
+            [bandPath appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(bandX, clH - bandInsetY - bandH, flatSpan, bandH)
+                                                            cornerRadius:bandH * 0.5]];
+            edgeBand.frame = clipL.bounds;
+            edgeBand.path = bandPath.CGPath;
+            edgeBand.fillColor = isDark
+                ? [UIColor colorWithWhite:0.0 alpha:0.62 * visAct].CGColor
+                : [UIColor colorWithWhite:0.96 alpha:0.32 * visAct].CGColor;
+            edgeBand.strokeColor = isDark
+                ? [UIColor colorWithWhite:1.0 alpha:0.55 * visAct].CGColor
+                : [UIColor colorWithWhite:1.0 alpha:0.78 * visAct].CGColor;
+            edgeBand.lineWidth = 1.0;
+            edgeBand.opacity = 1.0f;
+
+            // 上下内侧高光焦散线条（沿折射带内沿发光，还原图三滑块上下明亮折光）
+            CGFloat ridgeYTop = bandInsetY + bandH + 1.2;
+            CGFloat ridgeYBot = clH - bandInsetY - bandH - 1.2;
+            CGFloat ridgePadX = MAX(clR * 0.52, bandX - 4.0);
+            UIBezierPath *ridgePath = [UIBezierPath bezierPath];
+            [ridgePath moveToPoint:CGPointMake(ridgePadX, ridgeYTop)];
+            [ridgePath addLineToPoint:CGPointMake(clW - ridgePadX, ridgeYTop)];
+            [ridgePath moveToPoint:CGPointMake(ridgePadX, ridgeYBot)];
+            [ridgePath addLineToPoint:CGPointMake(clW - ridgePadX, ridgeYBot)];
+            causticRidge.frame = clipL.bounds;
+            causticRidge.path = ridgePath.CGPath;
+            causticRidge.strokeColor = isDark
+                ? [UIColor colorWithWhite:1.0 alpha:0.86 * visAct].CGColor
+                : [UIColor colorWithWhite:1.0 alpha:0.95 * visAct].CGColor;
+            causticRidge.lineWidth = 1.6;
+            causticRidge.shadowOpacity = (float)(0.85 * visAct);
+            causticRidge.shadowRadius = 3.2;
+            causticRidge.opacity = 1.0f;
+
+            // 外圈晶莹高光玻璃轮廓
+            CGRect rimRect = CGRectInset(clipL.bounds, 0.8, 0.8);
+            outerSpecRim.frame = clipL.bounds;
+            outerSpecRim.path = [UIBezierPath bezierPathWithRoundedRect:rimRect cornerRadius:MAX(0.0, clR - 0.8)].CGPath;
+            outerSpecRim.strokeColor = isDark
+                ? [UIColor colorWithWhite:1.0 alpha:0.78 * visAct].CGColor
+                : [UIColor colorWithWhite:1.0 alpha:0.92 * visAct].CGColor;
+            outerSpecRim.lineWidth = 1.5;
+            outerSpecRim.shadowOpacity = (float)(0.50 * visAct);
+            outerSpecRim.shadowRadius = 2.5;
+            outerSpecRim.opacity = 1.0f;
+        }
+        [CATransaction commit];
+    }
 
     [self wcd_updateOuterBarPinchPathWithLensWidth:curW];
 }
