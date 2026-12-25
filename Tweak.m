@@ -2417,73 +2417,30 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return MAX(24.0, CGRectGetHeight(self.bounds) - pad * 2.0);
 }
 
-// 仅在滑块所在位置对悬浮底栏做局部变矮（平滑高斯内凹），其他位置保持原始高度不变
+// 激活时将底层悬浮底栏明显变矮内缩（保持笔直标准胶囊形态），与放大浮出的通透镜片形成鲜明层次感
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
-    CGFloat W = CGRectGetWidth(self.bounds);
-    CGFloat H = CGRectGetHeight(self.bounds);
-    CGFloat R = H * 0.5;
     CGFloat act = MAX(0.0, MIN(1.25, self.activeProgress));
-
+    CGFloat insetX = 6.5 * act;
+    CGFloat insetY = 7.5 * act;
+    CGRect shrunkRect = CGRectInset(self.bounds, insetX, insetY);
+    if (CGRectGetWidth(shrunkRect) < 20.0 || CGRectGetHeight(shrunkRect) < 20.0) {
+        shrunkRect = self.bounds;
+    }
+    CGFloat R = CGRectGetHeight(shrunkRect) * 0.5;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    self.outerGlass.frame = shrunkRect;
+    self.outerGlass.maxCornerRadius = R;
+    [self.outerGlass layoutIfNeeded];
 
-    // outerGlass 始终保持原始 full bounds，绝不整体缩小
-    if (!CGRectEqualToRect(self.outerGlass.frame, self.bounds)) {
-        self.outerGlass.frame = self.bounds;
-        self.outerGlass.maxCornerRadius = R;
-        [self.outerGlass layoutIfNeeded];
-    }
     self.outerMaskLayer.frame = self.outerGlass.bounds;
+    UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.outerGlass.bounds cornerRadius:R];
+    self.outerMaskLayer.path = fullPath.CGPath;
+
     self.outerBorderLayer.frame = self.bounds;
-
-    if (act <= 0.004 || W <= H + 4.0) {
-        UIBezierPath *fullPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:R];
-        UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
-        self.outerMaskLayer.path = fullPath.CGPath;
-        self.outerBorderLayer.path = borderPath.CGPath;
-        [CATransaction commit];
-        return;
-    }
-
-    // 局部单侧收腰深度（上下各内凹 7.5pt，滑块处局部变矮 15pt，其他位置高度不变）
-    CGFloat maxPinch = 7.5 * act;
-    CGFloat sigma = MAX(28.0, lensW * 0.42);
-    CGFloat cx = self.lensCenterX;
-    CGFloat xStart = R;
-    CGFloat xEnd = W - R;
-    const int steps = 56;
-
-    CGFloat (^pinchAtX)(CGFloat) = ^CGFloat(CGFloat x) {
-        CGFloat d = (x - cx) / sigma;
-        // 靠近左右圆弧端点平滑衰减，防止端点出现折角
-        CGFloat edgeFade = 1.0;
-        CGFloat distL = x - xStart;
-        CGFloat distR = xEnd - x;
-        if (distL < 18.0) edgeFade *= MAX(0.0, distL / 18.0);
-        if (distR < 18.0) edgeFade *= MAX(0.0, distR / 18.0);
-        return maxPinch * exp(-0.5 * d * d) * edgeFade;
-    };
-
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    // 1. 左半圆（保持原始高度）
-    [path addArcWithCenter:CGPointMake(R, R) radius:R startAngle:M_PI_2 endAngle:(M_PI * 1.5) clockwise:YES];
-    // 2. 上边沿（从左到右，仅滑块处平滑下凹）
-    for (int i = 1; i <= steps; i++) {
-        CGFloat x = xStart + (xEnd - xStart) * ((CGFloat)i / (CGFloat)steps);
-        [path addLineToPoint:CGPointMake(x, pinchAtX(x))];
-    }
-    // 3. 右半圆（保持原始高度）
-    [path addArcWithCenter:CGPointMake(W - R, R) radius:R startAngle:(M_PI * 1.5) endAngle:M_PI_2 clockwise:YES];
-    // 4. 下边沿（从右到左，仅滑块处平滑上凹）
-    for (int i = steps - 1; i >= 0; i--) {
-        CGFloat x = xStart + (xEnd - xStart) * ((CGFloat)i / (CGFloat)steps);
-        [path addLineToPoint:CGPointMake(x, H - pinchAtX(x))];
-    }
-    [path closePath];
-
-    self.outerMaskLayer.path = path.CGPath;
-    self.outerBorderLayer.path = path.CGPath;
+    UIBezierPath *borderPath = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(shrunkRect, 0.5, 0.5) cornerRadius:MAX(0.0, R - 0.5)];
+    self.outerBorderLayer.path = borderPath.CGPath;
     [CATransaction commit];
 }
 
