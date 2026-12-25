@@ -993,12 +993,12 @@ static id wcl_cachedTabLensDropletMeshForSize(CGFloat strength, CGSize size, CGF
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
 
-    // 左右圆弧强包裹折射 + 上下边缘贴边折射（避免拉出中心图标重影）
-    CGFloat bevelX = MIN(hx * 0.44, MAX(14.0, R * 0.58));
-    CGFloat bevelY = MIN(hy * 0.30, MAX(12.0, R * 0.40));
-    CGFloat maxShiftX = 36.0 * qStrength;
-    CGFloat maxShiftY = 17.5 * qStrength;
-    CGFloat centerMag = 0.08 * qStrength;
+    // 还原视频清透浮起玻璃块折射：中心清澈微放大，左右圆弧干净折射折弯，上下边缘柔和贴边
+    CGFloat bevelX = MIN(hx * 0.34, MAX(12.0, R * 0.48));
+    CGFloat bevelY = MIN(hy * 0.24, MAX(10.0, R * 0.34));
+    CGFloat maxShiftX = 28.0 * qStrength;
+    CGFloat maxShiftY = 14.0 * qStrength;
+    CGFloat centerMag = 0.045 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
@@ -2630,14 +2630,17 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
     }
 
-    // iOS 26 饱满水滴放大比例：上下突出底栏约 9~11pt，形成厚重液态玻璃透镜轮廓
-    CGFloat scaleW = 1.0 + 0.38 * act;
-    CGFloat scaleH = 1.0 + 0.44 * act;
-    CGFloat curW = baseW * scaleW;
-    CGFloat curH = baseH * scaleH;
+    // 还原视频「像一小块玻璃浮了起来」：克制微凸放大 + 滑动惯性液态拉伸
+    CGFloat scaleW = 1.0 + 0.24 * act;
+    CGFloat scaleH = 1.0 + 0.26 * act;
+    CGFloat clampedStretch = MAX(-0.35, MIN(0.85, stretch));
+    CGFloat stretchW = 1.0 + 0.12 * clampedStretch * MAX(0.0, act);
+    CGFloat stretchH = 1.0 - 0.05 * fabs(clampedStretch) * MAX(0.0, act);
+    CGFloat curW = baseW * scaleW * stretchW;
+    CGFloat curH = baseH * scaleH * stretchH;
 
-    CGFloat innerMinX = pad - 8.0 * MAX(0.0, act);
-    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + 8.0 * MAX(0.0, act);
+    CGFloat innerMinX = pad - 6.0 * MAX(0.0, act);
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + 6.0 * MAX(0.0, act);
     curW = MIN(curW, innerMaxX - innerMinX);
 
     CGFloat curX = self.lensCenterX - curW * 0.5;
@@ -2650,14 +2653,15 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         ? [self convertRect:localRect toView:self.selectionLens.superview]
         : localRect;
 
-    // 激活态镜片极度通透无雾，静息态清透微灰
+    // 激活态镜片极度清澈透明（无白雾无暗带），静息态回归柔和浅灰扁平胶囊
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     UIColor *lensTint = isFloatingLens
-        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.03] : [UIColor colorWithWhite:1.0 alpha:0.015])
-        : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.10] : [UIColor colorWithWhite:0.0 alpha:0.05]);
+        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.02] : [UIColor colorWithWhite:1.0 alpha:0.015])
+        : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.07]);
     self.selectionLens.glassTintColor = lensTint;
-    self.selectionLens.refractionNorm = isFloatingLens ? 1.0 : 0.78;
-    self.selectionLens.meshEnabled = YES;
+    self.selectionLens.refractionNorm = isFloatingLens ? 0.92 : 0.0;
+    self.selectionLens.meshEnabled = isFloatingLens;
+    self.selectionLens.enableShadow = isFloatingLens;
 
     self.selectionLens.transform = CGAffineTransformIdentity;
     self.selectionLens.maxCornerRadius = curH * 0.5;
@@ -2674,38 +2678,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     [self.selectionLens layoutIfNeeded];
     [self.selectionLens applyBackdropEffectsIfNeeded];
 
-    // 还原 iOS 26 滑块上下边缘全幅液态玻璃折射暗带 + 双层高光焦散脊线
+    // 清理旧版人工暗带，仅保留极细清透的浮起玻璃外缘高光（贴合视频中干净的玻璃块质感）
     CALayer *clipL = self.selectionLens.clipLayer;
     if (clipL && !CGRectIsEmpty(clipL.bounds)) {
-        CGFloat clW = CGRectGetWidth(clipL.bounds);
         CGFloat clH = CGRectGetHeight(clipL.bounds);
         CGFloat clR = clH * 0.5;
         CGFloat visAct = MAX(0.0, MIN(1.0, act));
         CGFloat screenScale = MAX([UIScreen mainScreen].scale, 2.0);
 
-        // 1) 上下贴边折射槽带（横跨整个滑块顶部与底部平直区域，紧贴上下外缘）
-        CAShapeLayer *edgeBand = (CAShapeLayer *)[clipL valueForKey:@"wcd_dropletEdgeBand"];
-        if (!edgeBand) {
-            edgeBand = [CAShapeLayer layer];
-            edgeBand.contentsScale = screenScale;
-            edgeBand.zPosition = 20;
-            [clipL setValue:edgeBand forKey:@"wcd_dropletEdgeBand"];
-            [clipL addSublayer:edgeBand];
-        }
-        // 2) 上下内侧明亮高光焦散脊线（折射出的底栏高亮边缘）
-        CAShapeLayer *causticRidge = (CAShapeLayer *)[clipL valueForKey:@"wcd_dropletCausticRidge"];
-        if (!causticRidge) {
-            causticRidge = [CAShapeLayer layer];
-            causticRidge.fillColor = [UIColor clearColor].CGColor;
-            causticRidge.lineCap = kCALineCapRound;
-            causticRidge.shadowColor = [UIColor whiteColor].CGColor;
-            causticRidge.shadowOffset = CGSizeZero;
-            causticRidge.contentsScale = screenScale;
-            causticRidge.zPosition = 21;
-            [clipL setValue:causticRidge forKey:@"wcd_dropletCausticRidge"];
-            [clipL addSublayer:causticRidge];
-        }
-        // 3) 激活态外圈强高光玻璃外缘
         CAShapeLayer *outerSpecRim = (CAShapeLayer *)[clipL valueForKey:@"wcd_dropletOuterSpecRim"];
         if (!outerSpecRim) {
             outerSpecRim = [CAShapeLayer layer];
@@ -2721,61 +2701,26 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         if (visAct <= 0.02) {
-            edgeBand.opacity = 0.0f;
-            causticRidge.opacity = 0.0f;
             outerSpecRim.opacity = 0.0f;
+            self.selectionLens.layer.shadowOpacity = 0.0f;
         } else {
-            // 横向覆盖滑块上下整个平直边缘区域（贴近左右圆弧起点）
-            CGFloat flatSpan = MAX(18.0, clW - clR * 1.18);
-            CGFloat bandX = (clW - flatSpan) * 0.5;
-            CGFloat bandInsetY = 2.6;
-            CGFloat bandH = MAX(4.2, MIN(7.2, clH * 0.088));
-
-            UIBezierPath *bandPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bandX, bandInsetY, flatSpan, bandH)
-                                                                cornerRadius:bandH * 0.5];
-            [bandPath appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(bandX, clH - bandInsetY - bandH, flatSpan, bandH)
-                                                            cornerRadius:bandH * 0.5]];
-            edgeBand.frame = clipL.bounds;
-            edgeBand.path = bandPath.CGPath;
-            edgeBand.fillColor = isDark
-                ? [UIColor colorWithWhite:0.0 alpha:0.62 * visAct].CGColor
-                : [UIColor colorWithWhite:0.96 alpha:0.32 * visAct].CGColor;
-            edgeBand.strokeColor = isDark
-                ? [UIColor colorWithWhite:1.0 alpha:0.55 * visAct].CGColor
-                : [UIColor colorWithWhite:1.0 alpha:0.78 * visAct].CGColor;
-            edgeBand.lineWidth = 1.0;
-            edgeBand.opacity = 1.0f;
-
-            // 上下内侧高光焦散线条（沿折射带内沿发光，还原图三滑块上下明亮折光）
-            CGFloat ridgeYTop = bandInsetY + bandH + 1.2;
-            CGFloat ridgeYBot = clH - bandInsetY - bandH - 1.2;
-            CGFloat ridgePadX = MAX(clR * 0.52, bandX - 4.0);
-            UIBezierPath *ridgePath = [UIBezierPath bezierPath];
-            [ridgePath moveToPoint:CGPointMake(ridgePadX, ridgeYTop)];
-            [ridgePath addLineToPoint:CGPointMake(clW - ridgePadX, ridgeYTop)];
-            [ridgePath moveToPoint:CGPointMake(ridgePadX, ridgeYBot)];
-            [ridgePath addLineToPoint:CGPointMake(clW - ridgePadX, ridgeYBot)];
-            causticRidge.frame = clipL.bounds;
-            causticRidge.path = ridgePath.CGPath;
-            causticRidge.strokeColor = isDark
-                ? [UIColor colorWithWhite:1.0 alpha:0.86 * visAct].CGColor
-                : [UIColor colorWithWhite:1.0 alpha:0.95 * visAct].CGColor;
-            causticRidge.lineWidth = 1.6;
-            causticRidge.shadowOpacity = (float)(0.85 * visAct);
-            causticRidge.shadowRadius = 3.2;
-            causticRidge.opacity = 1.0f;
-
-            // 外圈晶莹高光玻璃轮廓
-            CGRect rimRect = CGRectInset(clipL.bounds, 0.8, 0.8);
+            CGRect rimRect = CGRectInset(clipL.bounds, 0.6, 0.6);
             outerSpecRim.frame = clipL.bounds;
-            outerSpecRim.path = [UIBezierPath bezierPathWithRoundedRect:rimRect cornerRadius:MAX(0.0, clR - 0.8)].CGPath;
+            outerSpecRim.path = [UIBezierPath bezierPathWithRoundedRect:rimRect cornerRadius:MAX(0.0, clR - 0.6)].CGPath;
             outerSpecRim.strokeColor = isDark
-                ? [UIColor colorWithWhite:1.0 alpha:0.78 * visAct].CGColor
-                : [UIColor colorWithWhite:1.0 alpha:0.92 * visAct].CGColor;
-            outerSpecRim.lineWidth = 1.5;
-            outerSpecRim.shadowOpacity = (float)(0.50 * visAct);
-            outerSpecRim.shadowRadius = 2.5;
+                ? [UIColor colorWithWhite:1.0 alpha:0.48 * visAct].CGColor
+                : [UIColor colorWithWhite:1.0 alpha:0.88 * visAct].CGColor;
+            outerSpecRim.lineWidth = 1.0;
+            outerSpecRim.shadowOpacity = (float)(0.28 * visAct);
+            outerSpecRim.shadowRadius = 2.0;
             outerSpecRim.opacity = 1.0f;
+
+            // 柔和浮起外投影，增强「浮起来」的立体层次
+            self.selectionLens.layer.shadowColor = [UIColor blackColor].CGColor;
+            self.selectionLens.layer.shadowOpacity = (float)((isDark ? 0.34 : 0.14) * visAct);
+            self.selectionLens.layer.shadowOffset = CGSizeMake(0, 4.0 * visAct);
+            self.selectionLens.layer.shadowRadius = 10.0 * visAct;
+            self.selectionLens.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.selectionLens.bounds cornerRadius:clR].CGPath;
         }
         [CATransaction commit];
     }
@@ -2835,8 +2780,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
         CGFloat raw = MAX(0.0, 1.0 - d / (slotW * 0.68));
         CGFloat p = raw * raw * (3.0 - 2.0 * raw);
-        // 滑块放大多少（1.0 -> 1.36），正下方图标同步跟放大（最高约 1.32x）
-        CGFloat scale = 1.0 + (0.32 * act) * p;
+        // 视频实录克制微放大（最高约 1.10x），保持图标清晰自然
+        CGFloat scale = 1.0 + (0.10 * act) * p;
         btn.transform = CGAffineTransformMakeScale(scale, scale);
     }
 
@@ -2922,12 +2867,15 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         CGFloat combinedVel = (fabs(self.dragGestureVelX) > fabs(actualVel)) ? self.dragGestureVelX : actualVel;
         self.lensVelX = self.lensVelX * 0.50 + combinedVel * 0.50;
 
-        // 2. 亮光随拖动方向偏移，停手平滑回中
+        // 2. 亮光与液态惯性拉伸随拖动速度联动，停手平滑回中
         CGFloat dir = (fabs(self.lensVelX) > 12.0) ? ((self.lensVelX > 0) ? 1.0 : -1.0) : 0.0;
         CGFloat targetShift = dir * MIN(1.0, fabs(self.lensVelX) / 360.0);
         self.dragHighlightShift += (targetShift - self.dragHighlightShift) * (1.0 - exp(-16.0 * dt));
 
-        [self wcd_applyLensGeometryWithStretch:0.0];
+        CGFloat targetDragStretch = MIN(0.75, fabs(self.lensVelX) / 620.0);
+        self.stretchProgress += (targetDragStretch - self.stretchProgress) * (1.0 - exp(-18.0 * dt));
+
+        [self wcd_applyLensGeometryWithStretch:self.stretchProgress];
         [self wcd_applyHoverScaleToButtonsAtLensX:self.lensCenterX];
         return;
     }
