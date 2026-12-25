@@ -1684,25 +1684,17 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         }
         self.cornerGlossLayer.path = glossPath.CGPath;
 
-        // 分段气泡改为水平渐变，消除上中下段接缝处的明暗断层；
-        // 同时降低分段高光透明度并去掉 clipLayer 叠加描边，避免左右整条竖边落在渐变峰值处显得过白
-        CGFloat screenScale = MAX([UIScreen mainScreen].scale, 2.0);
+        // 分段气泡改为水平渐变，消除上中下段接缝处的明暗断层
         if (isSplit) {
             self.rimHighlightLayer.startPoint = CGPointMake(0.0, 0.5);
             self.rimHighlightLayer.endPoint = CGPointMake(1.0, 0.5);
-            self.rimHighlightLayer.opacity = dark ? 0.42f : 0.34f;
             self.chromaticRimLayer.startPoint = CGPointMake(1.0, 0.5);
             self.chromaticRimLayer.endPoint = CGPointMake(0.0, 0.5);
-            self.chromaticRimLayer.opacity = 0.55f;
-            self.clipLayer.borderWidth = 0.0;
         } else {
             self.rimHighlightLayer.startPoint = CGPointMake(0.0, 0.0);
             self.rimHighlightLayer.endPoint = CGPointMake(1.0, 1.0);
-            self.rimHighlightLayer.opacity = 1.0f;
             self.chromaticRimLayer.startPoint = CGPointMake(1.0, 0.0);
             self.chromaticRimLayer.endPoint = CGPointMake(0.0, 1.0);
-            self.chromaticRimLayer.opacity = 1.0f;
-            self.clipLayer.borderWidth = self.lensClearCenterMode ? (1.2 / screenScale) : (1.0 / screenScale);
         }
 
         // 高光边框与色散内环：分段气泡使用开放路径，接缝处绝不画横线或圆弧
@@ -1715,7 +1707,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.chromaticRimLayer.hidden = isInputGlass;
 
         if (CGRectGetWidth(rimBounds) > 4.0 && CGRectGetHeight(rimBounds) > 4.0) {
-            CGFloat rimLineW = isSplit ? 1.0 : ((self.lensClearCenterMode || isInputGlass) ? 1.4 : 1.15);
+            CGFloat rimLineW = (self.lensClearCenterMode || isInputGlass) ? 1.4 : 1.15;
             CGRect rimRect = CGRectInset(rimBounds, rimLineW * 0.5, isSplit ? 0.0 : rimLineW * 0.5);
             if (self.segmentMode == WCLBubbleSegmentTop) {
                 rimRect.origin.y += rimLineW * 0.5;
@@ -2216,7 +2208,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v12"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v13"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
