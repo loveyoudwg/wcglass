@@ -1413,9 +1413,14 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.clipLayer.borderWidth = 1.0 / scale;
     }
 
-    // 135° 对角边缘高光（左上与右下角最亮，中段通透）
-    CGFloat rimPeak = (dark ? 0.68 : 0.94) * (self.lensClearCenterMode ? 1.0 : (0.72 + 0.28 * r));
-    CGFloat rimMid  = (dark ? 0.12 : 0.22) * r;
+    // 135° 对角边缘高光（左上与右下角最亮，中段通透；底栏水滴镜片进一步增强亮白高光）
+    BOOL isTabLens = (self.tag == kWCDSelectionLensTag);
+    CGFloat rimPeak = isTabLens
+        ? (dark ? 0.86 : 1.00)
+        : ((dark ? 0.68 : 0.94) * (self.lensClearCenterMode ? 1.0 : (0.72 + 0.28 * r)));
+    CGFloat rimMid  = isTabLens
+        ? (dark ? 0.24 : 0.36) * r
+        : (dark ? 0.12 : 0.22) * r;
     self.rimHighlightLayer.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:rimPeak].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:rimMid].CGColor,
@@ -2217,7 +2222,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v21"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v22"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2784,9 +2789,10 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         ? (isDark ? [UIColor colorWithRed:0.94 green:0.97 blue:1.0 alpha:0.022] : [UIColor colorWithRed:0.98 green:0.99 blue:1.0 alpha:0.018])
         : (isDark ? [UIColor colorWithRed:0.94 green:0.97 blue:1.0 alpha:0.11] : [UIColor colorWithRed:0.97 green:0.99 blue:1.0 alpha:0.16]);
     self.selectionLens.glassTintColor = lensTint;
-    self.selectionLens.refractionNorm = isFloatingLens ? 0.96 : 0.0;
-    self.selectionLens.meshEnabled = isFloatingLens;
-    self.selectionLens.enableShadow = isFloatingLens;
+    // 融合光学增强：静止态保持轻度背景折射（0.45），拖动/切换态拉满折射强度（0.98）
+    self.selectionLens.refractionNorm = isFloatingLens ? 0.98 : 0.45;
+    self.selectionLens.meshEnabled = YES;
+    self.selectionLens.enableShadow = YES;
 
     self.selectionLens.transform = CGAffineTransformIdentity;
     self.selectionLens.maxCornerRadius = curH * 0.5;
@@ -2797,6 +2803,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens layoutIfNeeded];
     [self.selectionLens applyBackdropEffectsIfNeeded];
+
+    // 加强悬浮阴影：拖动浮起时投影更深更有立体感，静止时保留柔和浅投影
+    self.selectionLens.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.selectionLens.layer.shadowOpacity = isFloatingLens
+        ? (isDark ? 0.42f : 0.22f)
+        : (isDark ? 0.24f : 0.10f);
+    self.selectionLens.layer.shadowRadius = isFloatingLens ? 12.0 : 6.0;
+    self.selectionLens.layer.shadowOffset = isFloatingLens ? CGSizeMake(0, 5) : CGSizeMake(0, 2);
 
     [self wcd_updateOuterBarPinchPathWithLensWidth:curW];
 }
@@ -3177,31 +3191,36 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 - (void)updateAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    // 外层：超白玻璃通透质感（冷白高透 + 轻模糊 + 亮白边缘高光）
+    // 外层：超白玻璃通透质感 + 持续背景折射 + 加强悬浮阴影
     UIColor *outerTint = isDark
         ? [UIColor colorWithRed:0.90 green:0.95 blue:1.0 alpha:0.09]
         : [UIColor colorWithRed:0.97 green:0.99 blue:1.0 alpha:0.10];
     [self.outerGlass syncWithGlobalParams:outerTint];
-    self.outerGlass.refractionNorm = 0.62;
+    self.outerGlass.refractionNorm = 0.72;
     self.outerGlass.blurRadius = 1.0;
     self.outerGlass.meshEnabled = YES;
     [self.outerGlass applyBackdropEffectsIfNeeded];
+    self.outerGlass.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.outerGlass.layer.shadowOpacity = isDark ? 0.38f : 0.18f;
+    self.outerGlass.layer.shadowRadius = 14.0;
+    self.outerGlass.layer.shadowOffset = CGSizeMake(0, 6);
 
-    // 内层镜片：超白玻璃通透质感（0 模糊 + 超白高透 + 强边缘折射）
+    // 内层镜片：超白玻璃通透质感（静止态轻度折射 0.45，拖动时在几何更新中拉满至 0.98）
     UIColor *lensTint = isDark
         ? [UIColor colorWithRed:0.94 green:0.97 blue:1.0 alpha:0.11]
         : [UIColor colorWithRed:0.97 green:0.99 blue:1.0 alpha:0.16];
     self.selectionLens.lensClearCenterMode = YES;
     [self.selectionLens syncWithGlobalParams:lensTint];
-    self.selectionLens.refractionNorm = 0.85;
+    self.selectionLens.refractionNorm = 0.45;
     self.selectionLens.blurRadius = 0.0;
     self.selectionLens.meshEnabled = YES;
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens applyBackdropEffectsIfNeeded];
 
+    // 增强外层玻璃边缘亮白高光
     self.outerBorderLayer.strokeColor = isDark
-        ? [UIColor colorWithRed:0.94 green:0.97 blue:1.0 alpha:0.32].CGColor
-        : [UIColor colorWithWhite:1.0 alpha:0.68].CGColor;
+        ? [UIColor colorWithRed:0.94 green:0.97 blue:1.0 alpha:0.44].CGColor
+        : [UIColor colorWithWhite:1.0 alpha:0.84].CGColor;
 }
 
 @end
