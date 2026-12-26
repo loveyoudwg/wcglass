@@ -994,12 +994,12 @@ static id wcl_cachedTabLensDropletMeshForSize(CGFloat strength, CGSize size, CGF
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
 
-    // 还原视频清透浮起玻璃块折射：中心清澈微放大，左右圆弧干净折射折弯，上下边缘柔和贴边
-    CGFloat bevelX = MIN(hx * 0.34, MAX(12.0, R * 0.48));
-    CGFloat bevelY = MIN(hy * 0.24, MAX(10.0, R * 0.34));
-    CGFloat maxShiftX = 28.0 * qStrength;
-    CGFloat maxShiftY = 14.0 * qStrength;
-    CGFloat centerMag = 0.045 * qStrength;
+    // 溢出水滴透镜折射：中心微放大清晰，上下左右边缘将底栏以外的背景向镜片内部折射拉入
+    CGFloat bevelX = MIN(hx * 0.38, MAX(14.0, R * 0.52));
+    CGFloat bevelY = MIN(hy * 0.38, MAX(14.0, R * 0.48));
+    CGFloat maxShiftX = 32.0 * qStrength;
+    CGFloat maxShiftY = 26.0 * qStrength;
+    CGFloat centerMag = 0.05 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
@@ -1036,17 +1036,17 @@ static id wcl_cachedTabLensDropletMeshForSize(CGFloat strength, CGSize size, CGF
             CGFloat su = 0.5 + (u - 0.5) * (1.0 - centerMag);
             CGFloat sv = 0.5 + (v - 0.5) * (1.0 - centerMag);
 
-            // 左右圆弧强折射（水滴包裹相邻图标与文字）
+            // 左右圆弧向内折射：将底栏外侧与相邻区域背景拉入镜片边缘
             if (fabs(nx) > 0.001 && distToEdge < bevelX) {
                 CGFloat tx = 1.0 - (distToEdge / MAX(bevelX, 1.0));
-                CGFloat curveX = pow(tx, 1.45);
-                su -= (nx * curveX * maxShiftX) / MAX(W, 1.0);
+                CGFloat curveX = pow(tx, 1.40);
+                su += (nx * curveX * maxShiftX) / MAX(W, 1.0);
             }
-            // 上下边缘贴边折射（底栏上下边沿水滴边缘自然折弯，不拉出中心图标重影）
+            // 上下边缘向内折射：将悬浮底栏以外（上方列表与下方背景）折射拉入镜片内部
             if (fabs(ny) > 0.001 && distToEdge < bevelY) {
                 CGFloat ty = 1.0 - (distToEdge / MAX(bevelY, 1.0));
-                CGFloat curveY = pow(ty, 1.65);
-                sv -= (ny * curveY * maxShiftY) / MAX(H, 1.0);
+                CGFloat curveY = pow(ty, 1.40);
+                sv += (ny * curveY * maxShiftY) / MAX(H, 1.0);
             }
 
             verts[vi].from = CGPointMake(MAX(0.003, MIN(0.997, su)), MAX(0.003, MIN(0.997, sv)));
@@ -2217,7 +2217,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v20"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v21"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2755,15 +2755,15 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
     }
 
-    // 超白玻璃浮起水滴镜片：激活时上下明显溢出底栏约 6.5pt，滑到左右两端同步外溢并折射底栏内缩边缘
+    // 超白玻璃浮起水滴镜片：滑动时明显放大溢出悬浮底栏（上下各溢出约 9.5pt，左右两端同步外溢），内部折射底栏以外背景
     CGFloat clampedStretch = MAX(-0.28, MIN(0.75, stretch));
     CGFloat posAct = MAX(0.0, act);
-    CGFloat scaleW = (1.0 + 0.24 * act) * (1.0 + 0.08 * clampedStretch * posAct);
-    CGFloat scaleH = (1.0 + 0.44 * act) * (1.0 - 0.03 * fabs(clampedStretch) * posAct);
+    CGFloat scaleW = (1.0 + 0.30 * act) * (1.0 + 0.08 * clampedStretch * posAct);
+    CGFloat scaleH = (1.0 + 0.56 * act) * (1.0 - 0.03 * fabs(clampedStretch) * posAct);
     CGFloat curW = baseW * scaleW;
     CGFloat curH = baseH * scaleH;
 
-    CGFloat sideOverflow = MAX(0.0, (curW - baseW) * 0.5) + 10.0 * posAct;
+    CGFloat sideOverflow = MAX(0.0, (curW - baseW) * 0.5) + 14.0 * posAct;
     CGFloat innerMinX = pad - sideOverflow;
     CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + sideOverflow;
     curW = MIN(curW, innerMaxX - innerMinX);
@@ -2890,7 +2890,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
     CGFloat pad = 4.0;
     CGFloat baseW = [self wcd_basePillWidth];
-    CGFloat edgeOvershoot = 10.0;
+    CGFloat edgeOvershoot = 14.0;
     CGFloat minX = pad + baseW * 0.5 - edgeOvershoot;
     CGFloat maxX = CGRectGetWidth(self.bounds) - pad - baseW * 0.5 + edgeOvershoot;
     CGFloat clamped = MAX(minX, MIN(maxX, x));
@@ -2910,7 +2910,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     if (!self.isDragging) return;
     CGFloat pad = 4.0;
     CGFloat baseW = [self wcd_basePillWidth];
-    CGFloat edgeOvershoot = 10.0;
+    CGFloat edgeOvershoot = 14.0;
     CGFloat minX = pad + baseW * 0.5 - edgeOvershoot;
     CGFloat maxX = CGRectGetWidth(self.bounds) - pad - baseW * 0.5 + edgeOvershoot;
     self.dragTargetX = MAX(minX, MIN(maxX, x));
