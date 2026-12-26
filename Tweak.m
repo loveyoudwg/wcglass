@@ -2217,7 +2217,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v12-fix-v2"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v12-fix-v3"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2589,7 +2589,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 - (CGFloat)wcd_basePillWidth {
     CGFloat pad = 4.0;
     CGFloat slotW = (CGRectGetWidth(self.bounds) - pad * 2.0) / MAX(1, self.itemCount);
-    return MAX(76.0, MIN(92.0, slotW * 0.96));
+    return MIN(slotW, MAX(60.0, MIN(92.0, slotW * 0.96)));
 }
 
 - (CGFloat)wcd_basePillHeight {
@@ -2827,31 +2827,30 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 }
 
 - (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
-    // 保持镜片极高通透度，图标跟随放大水滴同步变大，并在滑到对应 Tab 中心区域时立即切换页面
+    // 滑动滑块时保持所有底栏图标绝对静止不位移、不缩放溢出，仅在滑到对应 Tab 中心区域时立即切换页面
     UITabBar *tabBar = self.hostTabBar;
     if (!tabBar) return;
     NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
     if (buttons.count == 0) return;
 
-    CGFloat act = MAX(0.0, MIN(1.20, self.activeProgress));
-    CGFloat slotW = MAX(48.0, CGRectGetWidth(self.bounds) / (CGFloat)buttons.count);
+    CGFloat pad = 4.0;
+    CGFloat innerW = MAX(1.0, CGRectGetWidth(self.bounds) - pad * 2.0);
+    CGFloat slotW = innerW / (CGFloat)buttons.count;
 
     NSInteger nearestIdx = self.selectedIndex;
     CGFloat bestDist = CGFLOAT_MAX;
 
     for (NSInteger i = 0; i < (NSInteger)buttons.count; i++) {
         UIView *btn = buttons[i];
-        CGRect r = [btn.superview convertRect:btn.frame toView:self];
-        CGFloat d = fabs(CGRectGetMidX(r) - lensMidX);
+        if (!CGAffineTransformIsIdentity(btn.transform)) {
+            btn.transform = CGAffineTransformIdentity;
+        }
+        CGFloat slotCenterX = pad + (i + 0.5) * slotW;
+        CGFloat d = fabs(slotCenterX - lensMidX);
         if (d < bestDist) {
             bestDist = d;
             nearestIdx = i;
         }
-        CGFloat raw = MAX(0.0, 1.0 - d / (slotW * 0.68));
-        CGFloat p = raw * raw * (3.0 - 2.0 * raw);
-        // 滑块放大多少（1.0 -> 1.36），正下方图标同步跟放大（最高约 1.32x）
-        CGFloat scale = 1.0 + (0.32 * act) * p;
-        btn.transform = CGAffineTransformMakeScale(scale, scale);
     }
 
     // 拖动过程中滑块滑到某个 Tab 上，不等松手立即切换页面
@@ -3216,7 +3215,7 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
     return (idx == NSNotFound) ? 0 : (NSInteger)idx;
 }
 
-static const CGFloat kWCDIconScale = 1.35; // 居中图标放大倍数（可按需调大，如 1.45）
+static const CGFloat kWCDIconScale = 1.32; // 居中图标放大倍数（稳居滑块与底栏正中不溢出）
 
 static id wcd_safeKVC(id obj, NSString *key) {
     @try {
@@ -3240,7 +3239,7 @@ static BOOL wcd_isBadgeOrRedDot(UIView *v, UIView *stopAt) {
     return NO;
 }
 
-static void wcd_findIconAndHideLabels(UIView *root, UIView *btnRoot, UIView **outIcon) {
+static void wcd_findIconAndHideLabels(UIView *root, UIView *btnRoot, UIView **outIcon, CGFloat *bestArea) {
     for (UIView *sub in root.subviews) {
         if (wcd_isBadgeOrRedDot(sub, btnRoot)) continue;
 
@@ -3250,25 +3249,36 @@ static void wcd_findIconAndHideLabels(UIView *root, UIView *btnRoot, UIView **ou
         } else if ([sub isKindOfClass:[UIImageView class]]) {
             CGFloat w = CGRectGetWidth(sub.bounds);
             CGFloat h = CGRectGetHeight(sub.bounds);
-            if (w >= 16.0 && h >= 16.0) {
-                *outIcon = sub;
+            // 锁定主图标（排除小装饰点和全宽背景图）
+            if (w >= 16.0 && h >= 16.0 && w <= 46.0 && h <= 46.0) {
+                CGFloat area = w * h;
+                if (area >= *bestArea) {
+                    *bestArea = area;
+                    *outIcon = sub;
+                }
             }
-        } else if (sub.subviews.count > 0) {
-            wcd_findIconAndHideLabels(sub, btnRoot, outIcon);
+        }
+        if (sub.subviews.count > 0) {
+            wcd_findIconAndHideLabels(sub, btnRoot, outIcon, bestArea);
         }
     }
 }
 
 static void wcd_styleTabButtonIconOnly(UIView *btn) {
     if (!btn || CGRectIsEmpty(btn.bounds)) return;
+    if (!CGAffineTransformIsIdentity(btn.transform)) {
+        btn.transform = CGAffineTransformIdentity;
+    }
     UIView *iconView = nil;
-    wcd_findIconAndHideLabels(btn, btn, &iconView);
+    CGFloat bestArea = 0.0;
+    wcd_findIconAndHideLabels(btn, btn, &iconView, &bestArea);
     if (iconView && iconView.superview) {
         iconView.transform = CGAffineTransformIdentity;
         CGPoint centerInBtn = CGPointMake(CGRectGetMidX(btn.bounds), CGRectGetMidY(btn.bounds));
-        iconView.center = (iconView.superview == btn)
+        CGPoint targetCenter = (iconView.superview == btn)
             ? centerInBtn
             : [btn convertPoint:centerInBtn toView:iconView.superview];
+        iconView.center = CGPointMake(round(targetCenter.x * 2.0) / 2.0, round(targetCenter.y * 2.0) / 2.0);
         iconView.transform = CGAffineTransformMakeScale(kWCDIconScale, kWCDIconScale);
     }
 }
@@ -3330,25 +3340,34 @@ static void wcd_alignButtonsToFloatingBar(UITabBar *tabBar, WCDFloatingTabBarVie
 
     for (NSInteger i = 0; i < (NSInteger)activeButtons.count; i++) {
         UIView *btn = activeButtons[i];
-        CGFloat slotX = CGRectGetMinX(pillFrame) + pad + i * slotW;
-        CGFloat targetMidX = slotX + slotW * 0.5;
-        CGFloat targetMidY = CGRectGetMidY(pillFrame);
-
-        if (CGAffineTransformIsIdentity(btn.transform)) {
-            CGRect targetFrame = CGRectMake(round(slotX), round(CGRectGetMinY(pillFrame)), round(slotW), round(CGRectGetHeight(pillFrame)));
-            if (!CGRectEqualToRect(btn.frame, targetFrame)) {
-                btn.frame = targetFrame;
-                [btn setNeedsLayout];
-                [btn layoutIfNeeded];
-            }
-        } else {
-            CGPoint c = btn.center;
-            if (fabs(c.x - targetMidX) > 0.5 || fabs(c.y - targetMidY) > 0.5) {
-                btn.center = CGPointMake(targetMidX, targetMidY);
-            }
+        // 强制保持按钮自身无形变，防止 frame 漂移或图标溢出底栏
+        if (!CGAffineTransformIsIdentity(btn.transform)) {
+            btn.transform = CGAffineTransformIdentity;
         }
-        // 隐藏文字并将图标严格居中放大
+        CGFloat slotX = CGRectGetMinX(pillFrame) + pad + i * slotW;
+        CGRect slotInTabBar = CGRectMake(slotX, CGRectGetMinY(pillFrame), slotW, CGRectGetHeight(pillFrame));
+        CGRect targetFrame = (btn.superview && btn.superview != tabBar)
+            ? [tabBar convertRect:slotInTabBar toView:btn.superview]
+            : slotInTabBar;
+
+        if (fabs(btn.frame.origin.x - targetFrame.origin.x) > 0.5 ||
+            fabs(btn.frame.origin.y - targetFrame.origin.y) > 0.5 ||
+            fabs(btn.frame.size.width - targetFrame.size.width) > 0.5 ||
+            fabs(btn.frame.size.height - targetFrame.size.height) > 0.5) {
+            btn.frame = targetFrame;
+            [btn setNeedsLayout];
+            [btn layoutIfNeeded];
+        }
+        // 隐藏文字并将图标严格居中在槽位（即滑块与底栏的垂直和水平正中）
         wcd_styleTabButtonIconOnly(btn);
+    }
+}
+
+static void (*orig_mmTabBarItemLayoutSubviews)(id, SEL) = NULL;
+static void wcd_mmTabBarItemLayoutSubviews(UIView *self, SEL _cmd) {
+    if (orig_mmTabBarItemLayoutSubviews) orig_mmTabBarItemLayoutSubviews(self, _cmd);
+    if ([self.superview isKindOfClass:[UITabBar class]] && wcd_isWeChatMainTabBar((UITabBar *)self.superview)) {
+        wcd_styleTabButtonIconOnly(self);
     }
 }
 
@@ -3471,12 +3490,6 @@ static void wcd_mmTabBarLayoutSubviews(UITabBar *self, SEL _cmd) {
         }
     }
 
-    CGRect itemUnion = CGRectNull;
-    for (UIView *btn in activeButtons) {
-        CGRect r = [btn.superview convertRect:btn.frame toView:self];
-        itemUnion = CGRectIsNull(itemUnion) ? r : CGRectUnion(itemUnion, r);
-    }
-
     WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
     if (!floatingView) {
         floatingView = [[WCDFloatingTabBarView alloc] initWithFrame:CGRectZero];
@@ -3484,16 +3497,11 @@ static void wcd_mmTabBarLayoutSubviews(UITabBar *self, SEL _cmd) {
         [self insertSubview:floatingView atIndex:0];
     }
 
+    // 固定悬浮底栏尺寸与垂直位置，彻底避免受按钮 frame 反馈影响而抖动或偏移
     CGFloat barHeight = 56.0;
     CGFloat horizontalMargin = 22.0;
-    CGFloat y;
-    if (!CGRectIsNull(itemUnion) && CGRectGetHeight(itemUnion) >= 34.0 && CGRectGetHeight(itemUnion) <= 72.0) {
-        barHeight = MAX(52.0, MIN(60.0, CGRectGetHeight(itemUnion) + 8.0));
-        y = CGRectGetMidY(itemUnion) - barHeight * 0.5;
-    } else {
-        CGFloat contentH = MAX(49.0, CGRectGetHeight(self.bounds) - self.safeAreaInsets.bottom);
-        y = (contentH - barHeight) * 0.5;
-    }
+    CGFloat contentH = MAX(49.0, CGRectGetHeight(self.bounds) - self.safeAreaInsets.bottom);
+    CGFloat y = round((contentH - barHeight) * 0.5);
 
     CGRect pillFrame = CGRectMake(horizontalMargin,
                                   y,
@@ -3537,6 +3545,7 @@ static void wcd_mmTabBarLayoutSubviews(UITabBar *self, SEL _cmd) {
     WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
     if (floatingView && !floatingView.isDragging) {
         NSArray<UIView *> *activeButtons = wcd_collectActiveTabButtons(self, nil);
+        wcd_alignButtonsToFloatingBar(self, floatingView, activeButtons);
         NSInteger count = activeButtons.count > 0 ? (NSInteger)activeButtons.count : (NSInteger)self.items.count;
         NSInteger idx = wcd_selectedIndexForTabBar(self);
         CGRect btnRectInGlass = CGRectZero;
@@ -6674,6 +6683,10 @@ static void wcl_initHooks(void) {
         Class mmTabBarCls = NSClassFromString(@"MMTabBar");
         if (mmTabBarCls && wcl_classDefinesOwnMethod(mmTabBarCls, @selector(layoutSubviews))) {
             wcl_hookVoidNoArgMethod("MMTabBar", @selector(layoutSubviews), (IMP)wcd_mmTabBarLayoutSubviews, (IMP *)&orig_mmTabBarLayoutSubviews);
+        }
+        Class mmTabBarItemCls = NSClassFromString(@"MMTabBarItemView");
+        if (mmTabBarItemCls && wcl_classDefinesOwnMethod(mmTabBarItemCls, @selector(layoutSubviews))) {
+            wcl_hookVoidNoArgMethod("MMTabBarItemView", @selector(layoutSubviews), (IMP)wcd_mmTabBarItemLayoutSubviews, (IMP *)&orig_mmTabBarItemLayoutSubviews);
         }
 
         // 2. 主页 Tab 控制器（全局背景 + 主页顶栏透明 + 顶栏渐变）
