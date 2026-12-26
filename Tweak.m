@@ -994,12 +994,12 @@ static id wcl_cachedTabLensDropletMeshForSize(CGFloat strength, CGSize size, CGF
     CGFloat bx = MAX(0.0, hx - R);
     CGFloat by = MAX(0.0, hy - R);
 
-    // 溢出水滴透镜折射：中心微放大清晰，上下左右边缘将底栏以外的背景向镜片内部折射拉入
-    CGFloat bevelX = MIN(hx * 0.38, MAX(14.0, R * 0.52));
-    CGFloat bevelY = MIN(hy * 0.38, MAX(14.0, R * 0.48));
-    CGFloat maxShiftX = 32.0 * qStrength;
-    CGFloat maxShiftY = 26.0 * qStrength;
-    CGFloat centerMag = 0.05 * qStrength;
+    // 还原视频清透浮起玻璃块折射：中心清澈微放大，左右圆弧干净折射折弯，上下边缘柔和贴边
+    CGFloat bevelX = MIN(hx * 0.34, MAX(12.0, R * 0.48));
+    CGFloat bevelY = MIN(hy * 0.24, MAX(10.0, R * 0.34));
+    CGFloat maxShiftX = 28.0 * qStrength;
+    CGFloat maxShiftY = 14.0 * qStrength;
+    CGFloat centerMag = 0.045 * qStrength;
 
     size_t vi = 0;
     for (int y = 0; y <= rows; y++) {
@@ -1036,17 +1036,17 @@ static id wcl_cachedTabLensDropletMeshForSize(CGFloat strength, CGSize size, CGF
             CGFloat su = 0.5 + (u - 0.5) * (1.0 - centerMag);
             CGFloat sv = 0.5 + (v - 0.5) * (1.0 - centerMag);
 
-            // 左右圆弧向内折射：将底栏外侧与相邻区域背景拉入镜片边缘
+            // 左右圆弧强折射（水滴包裹相邻图标与文字）
             if (fabs(nx) > 0.001 && distToEdge < bevelX) {
                 CGFloat tx = 1.0 - (distToEdge / MAX(bevelX, 1.0));
-                CGFloat curveX = pow(tx, 1.40);
-                su += (nx * curveX * maxShiftX) / MAX(W, 1.0);
+                CGFloat curveX = pow(tx, 1.45);
+                su -= (nx * curveX * maxShiftX) / MAX(W, 1.0);
             }
-            // 上下边缘向内折射：将悬浮底栏以外（上方列表与下方背景）折射拉入镜片内部
+            // 上下边缘贴边折射（底栏上下边沿水滴边缘自然折弯，不拉出中心图标重影）
             if (fabs(ny) > 0.001 && distToEdge < bevelY) {
                 CGFloat ty = 1.0 - (distToEdge / MAX(bevelY, 1.0));
-                CGFloat curveY = pow(ty, 1.40);
-                sv += (ny * curveY * maxShiftY) / MAX(H, 1.0);
+                CGFloat curveY = pow(ty, 1.65);
+                sv -= (ny * curveY * maxShiftY) / MAX(H, 1.0);
             }
 
             verts[vi].from = CGPointMake(MAX(0.003, MIN(0.997, su)), MAX(0.003, MIN(0.997, sv)));
@@ -1413,14 +1413,9 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.clipLayer.borderWidth = 1.0 / scale;
     }
 
-    // 135° 对角边缘高光（左上与右下角最亮，中段通透；底栏水滴镜片进一步增强亮白高光）
-    BOOL isTabLens = (self.tag == kWCDSelectionLensTag);
-    CGFloat rimPeak = isTabLens
-        ? (dark ? 0.86 : 1.00)
-        : ((dark ? 0.68 : 0.94) * (self.lensClearCenterMode ? 1.0 : (0.72 + 0.28 * r)));
-    CGFloat rimMid  = isTabLens
-        ? (dark ? 0.24 : 0.36) * r
-        : (dark ? 0.12 : 0.22) * r;
+    // 135° 对角边缘高光（左上与右下角最亮，中段通透）
+    CGFloat rimPeak = (dark ? 0.68 : 0.94) * (self.lensClearCenterMode ? 1.0 : (0.72 + 0.28 * r));
+    CGFloat rimMid  = (dark ? 0.12 : 0.22) * r;
     self.rimHighlightLayer.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:rimPeak].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:rimMid].CGColor,
@@ -2222,7 +2217,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v22"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v12-fix-v2"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2697,7 +2692,7 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return path;
 }
 
-// 悬浮底栏在滑块所在位置局部内缩，其余底栏保持平直，让上下及左右溢出的超白玻璃镜片实时折射内缩边缘
+// 悬浮底栏仅在滑块所在位置局部内缩，其余底栏位置保持原高度不变，配合顶层镜片实时折射内缩边缘
 - (void)wcd_updateOuterBarPinchPathWithLensWidth:(CGFloat)lensW {
     if (CGRectIsEmpty(self.bounds)) return;
     CGFloat W = CGRectGetWidth(self.bounds);
@@ -2723,9 +2718,9 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         self.outerGlass.layer.mask = self.outerMaskLayer;
         self.outerBorderLayer.path = borderPath.CGPath;
     } else {
-        CGFloat halfSpan = MIN(lensW * 0.52, MAX(30.0, lensW * 0.50));
+        CGFloat halfSpan = MIN(lensW * 0.50, MAX(28.0, lensW * 0.49));
         CGFloat cx = MAX(R * 0.85, MIN(W - R * 0.85, self.lensCenterX));
-        CGFloat pinchY = 7.5 * act;
+        CGFloat pinchY = 7.0 * act;
 
         UIBezierPath *maskPath = [self wcd_pinchedCapsulePathInRect:self.bounds centerX:cx halfSpan:halfSpan pinchDepth:pinchY];
         UIBezierPath *borderPath = [self wcd_pinchedCapsulePathInRect:CGRectInset(self.bounds, 0.5, 0.5) centerX:cx halfSpan:halfSpan pinchDepth:pinchY];
@@ -2760,17 +2755,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
     }
 
-    // 超白玻璃浮起水滴镜片：滑动时明显放大溢出悬浮底栏（上下各溢出约 9.5pt，左右两端同步外溢），内部折射底栏以外背景
-    CGFloat clampedStretch = MAX(-0.28, MIN(0.75, stretch));
-    CGFloat posAct = MAX(0.0, act);
-    CGFloat scaleW = (1.0 + 0.30 * act) * (1.0 + 0.08 * clampedStretch * posAct);
-    CGFloat scaleH = (1.0 + 0.56 * act) * (1.0 - 0.03 * fabs(clampedStretch) * posAct);
-    CGFloat curW = baseW * scaleW;
-    CGFloat curH = baseH * scaleH;
+    // 等比例放大：激活态放大约 1.36x（宽椭圆大水滴，配合底层底栏微缩变矮，上下明显突出约 9pt）
+    CGFloat scale = 1.0 + 0.36 * act;
+    CGFloat curW = baseW * scale;
+    CGFloat curH = baseH * scale;
 
-    CGFloat sideOverflow = MAX(0.0, (curW - baseW) * 0.5) + 14.0 * posAct;
-    CGFloat innerMinX = pad - sideOverflow;
-    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + sideOverflow;
+    CGFloat extraOverhang = (curW - baseW) * 0.5;
+    CGFloat innerMinX = pad - extraOverhang;
+    CGFloat innerMaxX = CGRectGetWidth(self.bounds) - pad + extraOverhang;
     curW = MIN(curW, innerMaxX - innerMinX);
 
     CGFloat curX = self.lensCenterX - curW * 0.5;
@@ -2783,16 +2775,14 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         ? [self convertRect:localRect toView:self.selectionLens.superview]
         : localRect;
 
-    // 超白玻璃通透质感：激活态极净超白零模糊强折射；静息态清透超白微光胶囊
+    // 激活态镜片极度通透无雾（0.015），开启网格实时折射以折射底栏内缩边缘；静息态清透微灰
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     UIColor *lensTint = isFloatingLens
-        ? (isDark ? [UIColor colorWithRed:0.94 green:0.97 blue:1.0 alpha:0.022] : [UIColor colorWithRed:0.98 green:0.99 blue:1.0 alpha:0.018])
-        : (isDark ? [UIColor colorWithRed:0.94 green:0.97 blue:1.0 alpha:0.11] : [UIColor colorWithRed:0.97 green:0.99 blue:1.0 alpha:0.16]);
+        ? (isDark ? [UIColor colorWithWhite:1.0 alpha:0.02] : [UIColor colorWithWhite:1.0 alpha:0.015])
+        : (isDark ? [UIColor colorWithWhite:1.0 alpha:0.07] : [UIColor colorWithWhite:1.0 alpha:0.14]);
     self.selectionLens.glassTintColor = lensTint;
-    // 融合光学增强：静止态保持轻度背景折射（0.45），拖动/切换态拉满折射强度（0.98）
-    self.selectionLens.refractionNorm = isFloatingLens ? 0.98 : 0.45;
-    self.selectionLens.meshEnabled = YES;
-    self.selectionLens.enableShadow = YES;
+    self.selectionLens.refractionNorm = isFloatingLens ? 0.95 : 0.65;
+    self.selectionLens.meshEnabled = isFloatingLens;
 
     self.selectionLens.transform = CGAffineTransformIdentity;
     self.selectionLens.maxCornerRadius = curH * 0.5;
@@ -2803,14 +2793,6 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens layoutIfNeeded];
     [self.selectionLens applyBackdropEffectsIfNeeded];
-
-    // 加强悬浮阴影：拖动浮起时投影更深更有立体感，静止时保留柔和浅投影
-    self.selectionLens.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.selectionLens.layer.shadowOpacity = isFloatingLens
-        ? (isDark ? 0.42f : 0.22f)
-        : (isDark ? 0.24f : 0.10f);
-    self.selectionLens.layer.shadowRadius = isFloatingLens ? 12.0 : 6.0;
-    self.selectionLens.layer.shadowOffset = isFloatingLens ? CGSizeMake(0, 5) : CGSizeMake(0, 2);
 
     [self wcd_updateOuterBarPinchPathWithLensWidth:curW];
 }
@@ -2867,8 +2849,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
         CGFloat raw = MAX(0.0, 1.0 - d / (slotW * 0.68));
         CGFloat p = raw * raw * (3.0 - 2.0 * raw);
-        // Telegram 风格克制图标微放大（最高约 1.12x），保持清晰自然
-        CGFloat scale = 1.0 + (0.12 * act) * p;
+        // 滑块放大多少（1.0 -> 1.36），正下方图标同步跟放大（最高约 1.32x）
+        CGFloat scale = 1.0 + (0.32 * act) * p;
         btn.transform = CGAffineTransformMakeScale(scale, scale);
     }
 
@@ -2904,9 +2886,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
     CGFloat pad = 4.0;
     CGFloat baseW = [self wcd_basePillWidth];
-    CGFloat edgeOvershoot = 14.0;
-    CGFloat minX = pad + baseW * 0.5 - edgeOvershoot;
-    CGFloat maxX = CGRectGetWidth(self.bounds) - pad - baseW * 0.5 + edgeOvershoot;
+    CGFloat minX = pad + baseW * 0.5;
+    CGFloat maxX = CGRectGetWidth(self.bounds) - pad - baseW * 0.5;
     CGFloat clamped = MAX(minX, MIN(maxX, x));
 
     self.dragTargetX = clamped;
@@ -2924,9 +2905,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     if (!self.isDragging) return;
     CGFloat pad = 4.0;
     CGFloat baseW = [self wcd_basePillWidth];
-    CGFloat edgeOvershoot = 14.0;
-    CGFloat minX = pad + baseW * 0.5 - edgeOvershoot;
-    CGFloat maxX = CGRectGetWidth(self.bounds) - pad - baseW * 0.5 + edgeOvershoot;
+    CGFloat minX = pad + baseW * 0.5;
+    CGFloat maxX = CGRectGetWidth(self.bounds) - pad - baseW * 0.5;
     self.dragTargetX = MAX(minX, MIN(maxX, x));
     self.dragGestureVelX = self.dragGestureVelX * 0.40 + vx * 0.60;
 }
@@ -3111,8 +3091,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         if (!self.isDragging) {
             BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
             UIColor *restTint = isDark
-                ? [UIColor colorWithRed:0.94 green:0.97 blue:1.0 alpha:0.11]
-                : [UIColor colorWithRed:0.97 green:0.99 blue:1.0 alpha:0.16];
+                ? [UIColor colorWithWhite:1.0 alpha:0.07]
+                : [UIColor colorWithWhite:1.0 alpha:0.14];
             [UIView animateWithDuration:0.28 animations:^{
                 self.selectionLens.glassTintColor = restTint;
             }];
@@ -3191,36 +3171,33 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 - (void)updateAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    // 外层：超白玻璃通透质感 + 持续背景折射 + 加强悬浮阴影
+    // 外层：高通透水晶玻璃（极低底色白雾 + 极轻模糊，清晰透出底层内容）
     UIColor *outerTint = isDark
-        ? [UIColor colorWithRed:0.90 green:0.95 blue:1.0 alpha:0.09]
-        : [UIColor colorWithRed:0.97 green:0.99 blue:1.0 alpha:0.10];
+        ? [UIColor colorWithWhite:0.08 alpha:0.09]
+        : [UIColor colorWithWhite:1.0 alpha:0.03];
     [self.outerGlass syncWithGlobalParams:outerTint];
     self.outerGlass.refractionNorm = 0.72;
-    self.outerGlass.blurRadius = 1.0;
+    self.outerGlass.blurRadius = 0.6;
+    self.outerGlass.transparentMode = YES;
     self.outerGlass.meshEnabled = YES;
     [self.outerGlass applyBackdropEffectsIfNeeded];
-    self.outerGlass.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.outerGlass.layer.shadowOpacity = isDark ? 0.38f : 0.18f;
-    self.outerGlass.layer.shadowRadius = 14.0;
-    self.outerGlass.layer.shadowOffset = CGSizeMake(0, 6);
 
-    // 内层镜片：超白玻璃通透质感（静止态轻度折射 0.45，拖动时在几何更新中拉满至 0.98）
+    // 内层滑块镜片：高透无雾（0 模糊 + 强边缘折射）
     UIColor *lensTint = isDark
-        ? [UIColor colorWithRed:0.94 green:0.97 blue:1.0 alpha:0.11]
-        : [UIColor colorWithRed:0.97 green:0.99 blue:1.0 alpha:0.16];
+        ? [UIColor colorWithWhite:1.0 alpha:0.07]
+        : [UIColor colorWithWhite:1.0 alpha:0.14];
     self.selectionLens.lensClearCenterMode = YES;
     [self.selectionLens syncWithGlobalParams:lensTint];
-    self.selectionLens.refractionNorm = 0.45;
+    self.selectionLens.refractionNorm = 0.88;
     self.selectionLens.blurRadius = 0.0;
+    self.selectionLens.transparentMode = YES;
     self.selectionLens.meshEnabled = YES;
     [self.selectionLens setHighlightShift:self.dragHighlightShift];
     [self.selectionLens applyBackdropEffectsIfNeeded];
 
-    // 增强外层玻璃边缘亮白高光
     self.outerBorderLayer.strokeColor = isDark
-        ? [UIColor colorWithRed:0.94 green:0.97 blue:1.0 alpha:0.44].CGColor
-        : [UIColor colorWithWhite:1.0 alpha:0.84].CGColor;
+        ? [UIColor colorWithWhite:1.0 alpha:0.26].CGColor
+        : [UIColor colorWithWhite:1.0 alpha:0.45].CGColor;
 }
 
 @end
@@ -3239,7 +3216,88 @@ static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar) {
     return (idx == NSNotFound) ? 0 : (NSInteger)idx;
 }
 
+static const CGFloat kWCDIconScale = 1.35; // 居中图标放大倍数（可按需调大，如 1.45）
+
+static id wcd_safeKVC(id obj, NSString *key) {
+    @try {
+        return [obj valueForKey:key];
+    } @catch (NSException *e) {
+        return nil;
+    }
+}
+
+static BOOL wcd_isBadgeOrRedDot(UIView *v, UIView *stopAt) {
+    UIView *cur = v;
+    while (cur && cur != stopAt) {
+        NSString *cls = NSStringFromClass([cur class]);
+        if ([cls localizedCaseInsensitiveContainsString:@"Badge"] ||
+            [cls localizedCaseInsensitiveContainsString:@"RedDot"] ||
+            [cls localizedCaseInsensitiveContainsString:@"Unread"]) {
+            return YES;
+        }
+        cur = cur.superview;
+    }
+    return NO;
+}
+
+static void wcd_findIconAndHideLabels(UIView *root, UIView *btnRoot, UIView **outIcon) {
+    for (UIView *sub in root.subviews) {
+        if (wcd_isBadgeOrRedDot(sub, btnRoot)) continue;
+
+        if ([sub isKindOfClass:[UILabel class]]) {
+            sub.hidden = YES;
+            sub.alpha = 0.0;
+        } else if ([sub isKindOfClass:[UIImageView class]]) {
+            CGFloat w = CGRectGetWidth(sub.bounds);
+            CGFloat h = CGRectGetHeight(sub.bounds);
+            if (w >= 16.0 && h >= 16.0) {
+                *outIcon = sub;
+            }
+        } else if (sub.subviews.count > 0) {
+            wcd_findIconAndHideLabels(sub, btnRoot, outIcon);
+        }
+    }
+}
+
+static void wcd_styleTabButtonIconOnly(UIView *btn) {
+    if (!btn || CGRectIsEmpty(btn.bounds)) return;
+    UIView *iconView = nil;
+    wcd_findIconAndHideLabels(btn, btn, &iconView);
+    if (iconView && iconView.superview) {
+        iconView.transform = CGAffineTransformIdentity;
+        CGPoint centerInBtn = CGPointMake(CGRectGetMidX(btn.bounds), CGRectGetMidY(btn.bounds));
+        iconView.center = (iconView.superview == btn)
+            ? centerInBtn
+            : [btn convertPoint:centerInBtn toView:iconView.superview];
+        iconView.transform = CGAffineTransformMakeScale(kWCDIconScale, kWCDIconScale);
+    }
+}
+
 static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutableArray<UIView *> *outSysButtonsToHide) {
+    NSComparator sortByX = ^NSComparisonResult(UIView *v1, UIView *v2) {
+        return [@(CGRectGetMinX(v1.frame)) compare:@(CGRectGetMinX(v2.frame))];
+    };
+
+    // 1. 优先直接读取 MMTabBar 的原生 tabBarItemViews 属性
+    id kvcItems = wcd_safeKVC(tabBar, @"tabBarItemViews");
+    if ([kvcItems isKindOfClass:[NSArray class]] && [(NSArray *)kvcItems count] >= 2) {
+        NSMutableArray<UIView *> *valid = [NSMutableArray array];
+        for (id obj in (NSArray *)kvcItems) {
+            if ([obj isKindOfClass:[UIView class]]) [valid addObject:(UIView *)obj];
+        }
+        if (valid.count >= 2) {
+            if (outSysButtonsToHide) {
+                for (UIView *sub in tabBar.subviews) {
+                    if ([NSStringFromClass([sub class]) isEqualToString:@"UITabBarButton"] && ![valid containsObject:sub]) {
+                        [outSysButtonsToHide addObject:sub];
+                    }
+                }
+            }
+            return [valid sortedArrayUsingComparator:sortByX];
+        }
+    }
+
+    // 2. 兜底遍历子视图
     NSMutableArray<UIView *> *sysButtons = [NSMutableArray array];
     NSMutableArray<UIView *> *customButtons = [NSMutableArray array];
     for (UIView *subview in tabBar.subviews) {
@@ -3251,11 +3309,6 @@ static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutabl
             [customButtons addObject:subview];
         }
     }
-
-    NSComparator sortByX = ^NSComparisonResult(UIView *v1, UIView *v2) {
-        return [@(CGRectGetMinX(v1.frame)) compare:@(CGRectGetMinX(v2.frame))];
-    };
-
     if (customButtons.count >= 2) {
         if (outSysButtonsToHide) [outSysButtonsToHide addObjectsFromArray:sysButtons];
         return [customButtons sortedArrayUsingComparator:sortByX];
@@ -3279,21 +3332,23 @@ static void wcd_alignButtonsToFloatingBar(UITabBar *tabBar, WCDFloatingTabBarVie
         UIView *btn = activeButtons[i];
         CGFloat slotX = CGRectGetMinX(pillFrame) + pad + i * slotW;
         CGFloat targetMidX = slotX + slotW * 0.5;
+        CGFloat targetMidY = CGRectGetMidY(pillFrame);
+
         if (CGAffineTransformIsIdentity(btn.transform)) {
-            CGRect bf = btn.frame;
-            CGRect targetFrame = CGRectMake(round(slotX), bf.origin.y, round(slotW), bf.size.height);
-            if (fabs(bf.origin.x - targetFrame.origin.x) > 0.5 || fabs(bf.size.width - targetFrame.size.width) > 0.5) {
+            CGRect targetFrame = CGRectMake(round(slotX), round(CGRectGetMinY(pillFrame)), round(slotW), round(CGRectGetHeight(pillFrame)));
+            if (!CGRectEqualToRect(btn.frame, targetFrame)) {
                 btn.frame = targetFrame;
                 [btn setNeedsLayout];
                 [btn layoutIfNeeded];
             }
         } else {
             CGPoint c = btn.center;
-            if (fabs(c.x - targetMidX) > 0.5) {
-                c.x = targetMidX;
-                btn.center = c;
+            if (fabs(c.x - targetMidX) > 0.5 || fabs(c.y - targetMidY) > 0.5) {
+                btn.center = CGPointMake(targetMidX, targetMidY);
             }
         }
+        // 隐藏文字并将图标严格居中放大
+        wcd_styleTabButtonIconOnly(btn);
     }
 }
 
@@ -3301,6 +3356,14 @@ static void (*orig_mmTabBarLayoutSubviews)(id, SEL) = NULL;
 static void wcd_mmTabBarLayoutSubviews(UITabBar *self, SEL _cmd) {
     if (orig_mmTabBarLayoutSubviews) orig_mmTabBarLayoutSubviews(self, _cmd);
     if (!wcd_isWeChatMainTabBar(self) || CGRectIsEmpty(self.bounds)) return;
+
+    // 精准隐藏 MMTabBar 原生 backgroundView
+    UIView *mmBg = wcd_safeKVC(self, @"backgroundView");
+    if ([mmBg isKindOfClass:[UIView class]]) {
+        mmBg.hidden = YES;
+        mmBg.alpha = 0.0;
+    }
+
     WCDFloatingTabBarView *floatingView = (WCDFloatingTabBarView *)[self viewWithTag:kWCDFloatingBarTag];
     if (!floatingView) return;
     NSArray<UIView *> *activeButtons = wcd_collectActiveTabButtons(self, nil);
@@ -3323,6 +3386,12 @@ static void wcd_mmTabBarLayoutSubviews(UITabBar *self, SEL _cmd) {
     [self wcd_layoutSubviews];
 
     if (!wcd_isWeChatMainTabBar(self) || CGRectIsEmpty(self.bounds)) return;
+
+    UIView *mmBg = wcd_safeKVC(self, @"backgroundView");
+    if ([mmBg isKindOfClass:[UIView class]]) {
+        mmBg.hidden = YES;
+        mmBg.alpha = 0.0;
+    }
 
     if (!objc_getAssociatedObject(self, &kWCDTabAppearanceKey)) {
         objc_setAssociatedObject(self, &kWCDTabAppearanceKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
