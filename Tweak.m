@@ -2217,7 +2217,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v12-fix-v3"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v12-fix-v4"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2315,9 +2315,11 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 #pragma mark - 1. 微信主页底栏 (双层取样 + 窄边清透镜片 + 液滴拉伸形变 + 到达融合回弹)
 
+static char kWCDIconHoverMultKey;
 static NSArray<UIView *> *wcd_collectActiveTabButtons(UITabBar *tabBar, NSMutableArray<UIView *> *outSysButtonsToHide);
 static BOOL wcd_isWeChatMainTabBar(UITabBar *tabBar);
 static NSInteger wcd_selectedIndexForTabBar(UITabBar *tabBar);
+static void wcd_styleTabButtonIconOnly(UIView *btn);
 
 @interface WCDFloatingTabBarView : UIView
 @property (nonatomic, strong) WCLLiquidCapsuleView *outerGlass;
@@ -2827,15 +2829,18 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 }
 
 - (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
-    // 滑动滑块时保持所有底栏图标绝对静止不位移、不缩放溢出，仅在滑到对应 Tab 中心区域时立即切换页面
+    // 滑块滑过时仅对按钮内部主图标原地居中放大（绝不缩放外层按钮，杜绝位移或溢出底栏）；
+    // 滑块离开后平滑自动恢复原大小与原居中位置
     UITabBar *tabBar = self.hostTabBar;
     if (!tabBar) return;
     NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
     if (buttons.count == 0) return;
 
+    CGFloat act = MAX(0.0, MIN(1.10, self.activeProgress));
     CGFloat pad = 4.0;
     CGFloat innerW = MAX(1.0, CGRectGetWidth(self.bounds) - pad * 2.0);
     CGFloat slotW = innerW / (CGFloat)buttons.count;
+    CGFloat influenceRadius = slotW * 0.60;
 
     NSInteger nearestIdx = self.selectedIndex;
     CGFloat bestDist = CGFLOAT_MAX;
@@ -2851,6 +2856,12 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
             bestDist = d;
             nearestIdx = i;
         }
+        CGFloat raw = MAX(0.0, 1.0 - d / MAX(1.0, influenceRadius));
+        CGFloat p = raw * raw * (3.0 - 2.0 * raw);
+        // 仅在滑块覆盖范围内原地放大（最高 +24%），滑过后 p 归 0 自动恢复原大小
+        CGFloat hoverMult = 1.0 + (0.24 * act) * p;
+        objc_setAssociatedObject(btn, &kWCDIconHoverMultKey, @(hoverMult), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        wcd_styleTabButtonIconOnly(btn);
     }
 
     // 拖动过程中滑块滑到某个 Tab 上，不等松手立即切换页面
@@ -2867,10 +2878,18 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         for (UIView *btn in buttons) {
             btn.transform = CGAffineTransformIdentity;
             btn.alpha = 1.0;
+            objc_setAssociatedObject(btn, &kWCDIconHoverMultKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            wcd_styleTabButtonIconOnly(btn);
         }
     };
     if (animated) {
-        [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.75 initialSpringVelocity:0.4 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:resetBlock completion:nil];
+        [UIView animateWithDuration:0.28
+                              delay:0
+             usingSpringWithDamping:0.78
+              initialSpringVelocity:0.4
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:resetBlock
+                         completion:nil];
     } else {
         resetBlock();
     }
@@ -3013,18 +3032,20 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
             self.activeVel = 0.0;
             self.dragHighlightShift = 0.0;
             [self wcd_applyLensGeometryWithStretch:0.0];
+            [self wcd_resetButtonsTransformAnimated:NO];
             [self wcd_stopPhysicsLink];
         }
         return;
     }
 
-    // 处理纯按住/松手时的等比例放大与底栏局部变矮回弹，同时图标跟随滑块同步缩放
+    // 处理纯按住/松手时的等比例放大与底栏局部变矮回弹，同时图标原地跟随缩放
     [self wcd_applyLensGeometryWithStretch:0.0];
     [self wcd_applyHoverScaleToButtonsAtLensX:self.lensCenterX];
     if (!self.isPressing && fabs(self.activeProgress) < 0.005 && fabs(self.activeVel) < 0.05) {
         self.activeProgress = 0.0;
         self.activeVel = 0.0;
         [self wcd_applyLensGeometryWithStretch:0.0];
+        [self wcd_resetButtonsTransformAnimated:NO];
         [self wcd_stopPhysicsLink];
     }
 }
@@ -3273,13 +3294,17 @@ static void wcd_styleTabButtonIconOnly(UIView *btn) {
     CGFloat bestArea = 0.0;
     wcd_findIconAndHideLabels(btn, btn, &iconView, &bestArea);
     if (iconView && iconView.superview) {
+        NSNumber *hoverObj = objc_getAssociatedObject(btn, &kWCDIconHoverMultKey);
+        CGFloat hoverMult = hoverObj ? MAX(1.0, MIN(1.30, (CGFloat)hoverObj.doubleValue)) : 1.0;
+        CGFloat finalScale = kWCDIconScale * hoverMult;
+
         iconView.transform = CGAffineTransformIdentity;
         CGPoint centerInBtn = CGPointMake(CGRectGetMidX(btn.bounds), CGRectGetMidY(btn.bounds));
         CGPoint targetCenter = (iconView.superview == btn)
             ? centerInBtn
             : [btn convertPoint:centerInBtn toView:iconView.superview];
         iconView.center = CGPointMake(round(targetCenter.x * 2.0) / 2.0, round(targetCenter.y * 2.0) / 2.0);
-        iconView.transform = CGAffineTransformMakeScale(kWCDIconScale, kWCDIconScale);
+        iconView.transform = CGAffineTransformMakeScale(finalScale, finalScale);
     }
 }
 
