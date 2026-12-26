@@ -2217,7 +2217,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v12-fix-v5"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v16-fixv5"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -5110,12 +5110,14 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    glass.lensClearCenterMode = YES;
-    UIColor *inputCrystalTint = wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, 0.08);
-    [glass syncWithGlobalParams:inputCrystalTint];
-    glass.refractionNorm = 0.85;
-    glass.blurRadius = 0.0;
-    glass.transparentMode = YES;
+    // 输入框与气泡保持一致的轻白雾液态玻璃参数
+    glass.lensClearCenterMode = NO;
+    CGFloat inputFogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
+    UIColor *inputFogTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, inputFogAlpha);
+    [glass syncWithGlobalParams:inputFogTint];
+    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
+    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
+    glass.transparentMode = gPrefs.transparentMode;
     glass.meshEnabled = YES;
     [glass applyBackdropEffectsIfNeeded];
     CGRect target = self.bounds;
@@ -5861,15 +5863,16 @@ static void wcl_updateVoiceTransGlass(UIView *cellView, UIView *voiceBgImg, CGRe
     wcl_removeVoiceTransGlasses(cellView, glass, 0);
 
     if (glass.hidden) glass.hidden = NO;
-    glass.lensClearCenterMode = YES;
-    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
+    // 轻白雾液态玻璃：更透背景 + 柔和白雾底色 + 边缘折射与高光
+    glass.lensClearCenterMode = NO;
+    CGFloat fogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, fogAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, fogAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
-    glass.blurRadius = 0.0;
-    glass.transparentMode = YES;
+    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
+    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
+    glass.transparentMode = gPrefs.transparentMode;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = 20.0;
     glass.segmentMode = WCLBubbleSegmentSingle;
@@ -5984,15 +5987,16 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    glass.lensClearCenterMode = YES;
-    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
+    // 轻白雾液态玻璃：更透背景 + 柔和白雾底色 + 边缘折射与高光
+    glass.lensClearCenterMode = NO;
+    CGFloat fogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, fogAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, fogAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
-    glass.blurRadius = 0.0;
-    glass.transparentMode = YES;
+    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
+    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
+    glass.transparentMode = gPrefs.transparentMode;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = isPay ? 22.0 : 20.0;
     [glass applyBackdropEffectsIfNeeded];
