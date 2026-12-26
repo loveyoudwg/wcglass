@@ -2217,7 +2217,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v12-fix-v4"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v12-fix-v5"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2829,22 +2829,25 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 }
 
 - (void)wcd_applyHoverScaleToButtonsAtLensX:(CGFloat)lensMidX {
-    // 滑块滑过时仅对按钮内部主图标原地居中放大（绝不缩放外层按钮，杜绝位移或溢出底栏）；
-    // 滑块离开后平滑自动恢复原大小与原居中位置
+    // 使用 btn.layer.sublayerTransform 实现原地居中放大：
+    // 1. 兼容微信新版 PAGView / UIImageView / 自定义图层，100% 产生放大效果
+    // 2. 不修改 btn.transform 与 frame，彻底杜绝图标位移或溢出底栏
     UITabBar *tabBar = self.hostTabBar;
     if (!tabBar) return;
     NSArray<UIView *> *buttons = wcd_collectActiveTabButtons(tabBar, nil);
     if (buttons.count == 0) return;
 
-    CGFloat act = MAX(0.0, MIN(1.10, self.activeProgress));
+    CGFloat act = MAX(0.0, MIN(1.15, self.activeProgress));
     CGFloat pad = 4.0;
     CGFloat innerW = MAX(1.0, CGRectGetWidth(self.bounds) - pad * 2.0);
     CGFloat slotW = innerW / (CGFloat)buttons.count;
-    CGFloat influenceRadius = slotW * 0.60;
+    CGFloat influenceRadius = slotW * 0.65;
 
     NSInteger nearestIdx = self.selectedIndex;
     CGFloat bestDist = CGFLOAT_MAX;
 
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     for (NSInteger i = 0; i < (NSInteger)buttons.count; i++) {
         UIView *btn = buttons[i];
         if (!CGAffineTransformIsIdentity(btn.transform)) {
@@ -2858,11 +2861,13 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         }
         CGFloat raw = MAX(0.0, 1.0 - d / MAX(1.0, influenceRadius));
         CGFloat p = raw * raw * (3.0 - 2.0 * raw);
-        // 仅在滑块覆盖范围内原地放大（最高 +24%），滑过后 p 归 0 自动恢复原大小
-        CGFloat hoverMult = 1.0 + (0.24 * act) * p;
-        objc_setAssociatedObject(btn, &kWCDIconHoverMultKey, @(hoverMult), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        wcd_styleTabButtonIconOnly(btn);
+        // 滑块经过时明显原地放大（最高 1.35 倍），滑过后 p 归 0 自动恢复 1.0 原大小
+        CGFloat hoverMult = 1.0 + (0.35 * act) * p;
+        btn.layer.sublayerTransform = (hoverMult > 1.002)
+            ? CATransform3DMakeScale(hoverMult, hoverMult, 1.0)
+            : CATransform3DIdentity;
     }
+    [CATransaction commit];
 
     // 拖动过程中滑块滑到某个 Tab 上，不等松手立即切换页面
     if (self.isDragging && nearestIdx >= 0 && nearestIdx != self.selectedIndex) {
@@ -2878,8 +2883,8 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         for (UIView *btn in buttons) {
             btn.transform = CGAffineTransformIdentity;
             btn.alpha = 1.0;
+            btn.layer.sublayerTransform = CATransform3DIdentity;
             objc_setAssociatedObject(btn, &kWCDIconHoverMultKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            wcd_styleTabButtonIconOnly(btn);
         }
     };
     if (animated) {
@@ -2891,7 +2896,10 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
                          animations:resetBlock
                          completion:nil];
     } else {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         resetBlock();
+        [CATransaction commit];
     }
 }
 
@@ -3267,11 +3275,17 @@ static void wcd_findIconAndHideLabels(UIView *root, UIView *btnRoot, UIView **ou
         if ([sub isKindOfClass:[UILabel class]]) {
             sub.hidden = YES;
             sub.alpha = 0.0;
-        } else if ([sub isKindOfClass:[UIImageView class]]) {
+            continue;
+        }
+        NSString *cls = NSStringFromClass([sub class]);
+        BOOL isIconCandidate = ([sub isKindOfClass:[UIImageView class]] ||
+                                [cls localizedCaseInsensitiveContainsString:@"PAG"] ||
+                                [cls localizedCaseInsensitiveContainsString:@"IconView"] ||
+                                [cls localizedCaseInsensitiveContainsString:@"ImageView"]);
+        if (isIconCandidate) {
             CGFloat w = CGRectGetWidth(sub.bounds);
             CGFloat h = CGRectGetHeight(sub.bounds);
-            // 锁定主图标（排除小装饰点和全宽背景图）
-            if (w >= 16.0 && h >= 16.0 && w <= 46.0 && h <= 46.0) {
+            if (w >= 14.0 && h >= 14.0 && w <= 72.0 && h <= 72.0) {
                 CGFloat area = w * h;
                 if (area >= *bestArea) {
                     *bestArea = area;
