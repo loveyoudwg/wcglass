@@ -5,7 +5,13 @@
 #import <math.h>
 #import <stdlib.h>
 
-// LiquidGlass 3.3 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明)，保留其余全部功能。
+// LiquidGlass 3.3 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明 + 全页面切换动画)，保留其余全部功能。
+// Build-149 | 作者：loveyoudwg 淡
+
+#ifndef WCL_BUILD_NUMBER
+#define WCL_BUILD_NUMBER "149"
+#endif
+#define WCL_VERSION_SUBTITLE "tweak-v16-fixv5  build-" WCL_BUILD_NUMBER "  作者：loveyoudwg 淡"
 
 #pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
@@ -60,6 +66,7 @@ static NSString *const kWCLNavGradientKey         = @"WCL2_Nav_Gradient";
 static NSString *const kWCLNavGlassifyKey         = @"WCL2_Nav_Glassify";
 static NSString *const kWCLSearchHideBgKey        = @"WCL2_Search_HideBg";
 static NSString *const kWCLMeshEnabledKey         = @"WCL2_MeshRefract_Enabled";
+static NSString *const kWCLPageAnimModeKey        = @"WCL2_PageAnim_Mode"; // 0=关闭, 1=淡入淡出(默认), 2=翻页
 
 static NSString *const kWCLSettingsChangedNote    = @"WCLiquidGlass2SettingsDidChange";
 
@@ -226,6 +233,7 @@ typedef struct {
     BOOL navGlassify;
     BOOL searchHideBg;
     BOOL meshEnabled;
+    NSInteger pageAnimMode;    // 0=关闭, 1=淡入淡出, 2=翻页
 } WCLPrefs;
 
 static WCLPrefs gPrefs;
@@ -286,6 +294,7 @@ static void wcl_loadPrefs(void) {
     gPrefs.navGlassify        = wcl_udBool(ud, kWCLNavGlassifyKey, YES);
     gPrefs.searchHideBg       = wcl_udBool(ud, kWCLSearchHideBgKey, YES);
     gPrefs.meshEnabled        = wcl_udBool(ud, kWCLMeshEnabledKey, NO);
+    gPrefs.pageAnimMode       = ([ud objectForKey:kWCLPageAnimModeKey] == nil) ? 1 : [ud integerForKey:kWCLPageAnimModeKey];
 }
 
 static void wcl_notifyChanged(void) {
@@ -303,7 +312,7 @@ static void wcl_resetAllDefaults(void) {
         kWCLBubbleInLightTextKey, kWCLBubbleInDarkTextKey, kWCLBubbleOutLightTextKey, kWCLBubbleOutDarkTextKey,
         kWCLInputHideBgKey, kWCLInputGlassifyKey, kWCLMenuGlassEnabledKey,
         kWCLGlobalBgEnabledKey, kWCLNavHideBgKey, kWCLNavGradientKey, kWCLNavGlassifyKey,
-        kWCLSearchHideBgKey, kWCLMeshEnabledKey
+        kWCLSearchHideBgKey, kWCLMeshEnabledKey, kWCLPageAnimModeKey
     ];
     for (NSString *k in keys) {
         [ud removeObjectForKey:k];
@@ -2160,17 +2169,17 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == 0) return @"顶栏";
-    return @"渲染兼容";
+    return @"页面动画与渲染";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"「网格实时折射」默认关闭以防部分 iOS 16 设备闪退；进微信稳定后可手动开启配合「折射强度」滑块测试。";
+    if (section == 1) return @"点击「页面切换动画」可在「淡入淡出」「翻页」「关闭」间切换（支持底栏切页与页面进出，左滑返回保持原生跟手）。";
     return nil;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 4;
-    return 1;
+    return 2;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -2180,11 +2189,24 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         if (indexPath.row == 2) return [self switchCellWithTitle:@"顶栏玻璃化" on:gPrefs.navGlassify key:kWCLNavGlassifyKey];
         return [self switchCellWithTitle:@"搜索框背景隐藏" on:gPrefs.searchHideBg key:kWCLSearchHideBgKey];
     }
+    if (indexPath.row == 0) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        cell.textLabel.text = @"页面切换动画";
+        cell.detailTextLabel.text = (gPrefs.pageAnimMode == 1) ? @"淡入淡出" : ((gPrefs.pageAnimMode == 2) ? @"翻页" : @"关闭");
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
     return [self switchCellWithTitle:@"网格实时折射（实验性）" on:gPrefs.meshEnabled key:kWCLMeshEnabledKey];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 1 && indexPath.row == 0) {
+        NSInteger nextMode = (gPrefs.pageAnimMode == 1) ? 2 : ((gPrefs.pageAnimMode == 2) ? 0 : 1);
+        [[NSUserDefaults standardUserDefaults] setInteger:nextMode forKey:kWCLPageAnimModeKey];
+        wcl_notifyChanged();
+        [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+    }
 }
 
 @end
@@ -2207,25 +2229,25 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     }
     self.navigationItem.rightBarButtonItems = rightItems;
 
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 96)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 114)];
     header.backgroundColor = [UIColor clearColor];
 
-    UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 4, header.bounds.size.width - 32, 42)];
+    UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 4, header.bounds.size.width - 32, 38)];
     titleLbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     titleLbl.textAlignment = NSTextAlignmentCenter;
-    NSMutableAttributedString *titleAttr = [[NSMutableAttributedString alloc] initWithString:@"液态玻璃 3.3"
-                                                                                attributes:@{
-        NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
-    }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v16-fixv5-fade"
-                                                                      attributes:@{
-        NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
-        NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
-    }]];
-    titleLbl.attributedText = titleAttr;
+    titleLbl.font = [UIFont systemFontOfSize:30.0 weight:UIFontWeightBold];
+    titleLbl.text = @"液态玻璃 3.3";
     [header addSubview:titleLbl];
 
-    UILabel *tipLbl = [[UILabel alloc] initWithFrame:CGRectMake(24, 50, header.bounds.size.width - 48, 38)];
+    UILabel *verLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 44, header.bounds.size.width - 32, 20)];
+    verLbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    verLbl.textAlignment = NSTextAlignmentCenter;
+    verLbl.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+    verLbl.textColor = [UIColor secondaryLabelColor];
+    verLbl.text = [NSString stringWithUTF8String:WCL_VERSION_SUBTITLE];
+    [header addSubview:verLbl];
+
+    UILabel *tipLbl = [[UILabel alloc] initWithFrame:CGRectMake(24, 68, header.bounds.size.width - 48, 38)];
     tipLbl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     tipLbl.text = @"提示：液态玻璃实时渲染可能导致设备发热、卡顿，并增加功耗。";
     tipLbl.textAlignment = NSTextAlignmentCenter;
@@ -2387,10 +2409,10 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return nil;
 }
 
-// 仅对 UITabBarController 内容容器（UITransitionView）施加柔和淡入淡出过渡，
+// 仅对 UITabBarController 内容容器（UITransitionView）施加页面切换动画（淡入淡出 / 翻页），
 // 避开底栏与滑块本身，确保底栏全程丝滑跟手不闪烁
-static void wcd_applyTabContentFadeTransition(UITabBar *tabBar) {
-    if (!tabBar) return;
+static void wcd_applyTabContentTransition(UITabBar *tabBar, NSInteger direction) {
+    if (!tabBar || !gPrefs.masterEnabled || gPrefs.pageAnimMode == 0) return;
     UITabBarController *tbc = wcd_findTabBarController(tabBar);
     if (!tbc || !tbc.isViewLoaded || !tbc.view) return;
 
@@ -2408,13 +2430,20 @@ static void wcd_applyTabContentFadeTransition(UITabBar *tabBar) {
     }
     if (!contentContainer) return;
 
-    CATransition *fade = [CATransition animation];
-    fade.type = kCATransitionFade;
-    fade.duration = 0.20;
-    fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    fade.removedOnCompletion = YES;
+    CATransition *trans = [CATransition animation];
+    if (gPrefs.pageAnimMode == 2) {
+        trans.type = kCATransitionPush;
+        trans.subtype = (direction < 0) ? kCATransitionFromLeft : kCATransitionFromRight;
+        trans.duration = 0.26;
+        trans.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    } else {
+        trans.type = kCATransitionFade;
+        trans.duration = 0.22;
+        trans.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    }
+    trans.removedOnCompletion = YES;
     [contentContainer.layer removeAnimationForKey:@"WCDTabContentFade"];
-    [contentContainer.layer addAnimation:fade forKey:@"WCDTabContentFade"];
+    [contentContainer.layer addAnimation:trans forKey:@"WCDTabContentFade"];
 }
 
 @implementation WCLActionHelper
@@ -2486,13 +2515,15 @@ static void wcd_applyTabContentFadeTransition(UITabBar *tabBar) {
         NSInteger targetIdx = [floating endDragAndSnapInTabBar:tabBar];
         if (g.state == UIGestureRecognizerStateEnded && targetIdx >= 0 && targetIdx < (NSInteger)tabBar.items.count) {
             UITabBarController *tbc = wcd_findTabBarController(tabBar);
+            NSInteger curIdx = tbc ? (NSInteger)tbc.selectedIndex : wcd_selectedIndexForTabBar(tabBar);
+            NSInteger dir = (targetIdx >= curIdx) ? 1 : -1;
             if (tbc && tbc.selectedIndex != (NSUInteger)targetIdx) {
-                wcd_applyTabContentFadeTransition(tabBar);
+                wcd_applyTabContentTransition(tabBar, dir);
                 tbc.selectedIndex = (NSUInteger)targetIdx;
             } else if (tabBar.delegate && [tabBar.delegate respondsToSelector:@selector(tabBar:didSelectItem:)]) {
                 UITabBarItem *item = tabBar.items[targetIdx];
                 if (tabBar.selectedItem != item) {
-                    wcd_applyTabContentFadeTransition(tabBar);
+                    wcd_applyTabContentTransition(tabBar, dir);
                     tabBar.selectedItem = item;
                     [tabBar.delegate tabBar:tabBar didSelectItem:item];
                 }
@@ -2846,16 +2877,17 @@ static void wcd_applyTabContentFadeTransition(UITabBar *tabBar) {
 - (void)wcd_switchTabImmediatelyToIndex:(NSInteger)targetIdx inTabBar:(UITabBar *)tabBar {
     if (!tabBar || targetIdx < 0 || targetIdx >= (NSInteger)tabBar.items.count) return;
     if (self.selectedIndex == targetIdx) return;
+    NSInteger dir = (targetIdx >= self.selectedIndex) ? 1 : -1;
     self.selectedIndex = targetIdx;
 
     UITabBarController *tbc = wcd_findTabBarController(tabBar);
     if (tbc && tbc.selectedIndex != (NSUInteger)targetIdx) {
-        wcd_applyTabContentFadeTransition(tabBar);
+        wcd_applyTabContentTransition(tabBar, dir);
         tbc.selectedIndex = (NSUInteger)targetIdx;
     } else if (tabBar.delegate && [tabBar.delegate respondsToSelector:@selector(tabBar:didSelectItem:)]) {
         UITabBarItem *item = tabBar.items[targetIdx];
         if (tabBar.selectedItem != item) {
-            wcd_applyTabContentFadeTransition(tabBar);
+            wcd_applyTabContentTransition(tabBar, dir);
             tabBar.selectedItem = item;
             [tabBar.delegate tabBar:tabBar didSelectItem:item];
         }
@@ -3613,7 +3645,10 @@ static void wcd_mmTabBarLayoutSubviews(UITabBar *self, SEL _cmd) {
 - (void)wcd_setSelectedItem:(UITabBarItem *)selectedItem {
     BOOL shouldFade = (selectedItem != nil && self.selectedItem != nil && selectedItem != self.selectedItem && wcd_isWeChatMainTabBar(self));
     if (shouldFade) {
-        wcd_applyTabContentFadeTransition(self);
+        NSUInteger oldIdx = [self.items indexOfObject:self.selectedItem];
+        NSUInteger newIdx = [self.items indexOfObject:selectedItem];
+        NSInteger dir = (oldIdx != NSNotFound && newIdx != NSNotFound && newIdx < oldIdx) ? -1 : 1;
+        wcd_applyTabContentTransition(self, dir);
     }
     [self wcd_setSelectedItem:selectedItem];
 
@@ -3648,6 +3683,72 @@ static void WCDSwizzleInstanceMethod(Class cls, SEL origSel, SEL swizSel) {
         method_exchangeImplementations(origMethod, swizMethod);
     }
 }
+
+#pragma mark - 1.5 全局页面跳转过渡动画 (淡入淡出 / 翻页，左滑返回保持原生跟手)
+
+static BOOL wcl_shouldUseCustomNavTransition(UINavigationController *nav, BOOL animated) {
+    if (!animated || !gPrefs.masterEnabled || gPrefs.pageAnimMode == 0) return NO;
+    if (!nav || !nav.isViewLoaded || !nav.view.window) return NO;
+    UIGestureRecognizer *popG = nav.interactivePopGestureRecognizer;
+    if (popG && (popG.state == UIGestureRecognizerStateBegan || popG.state == UIGestureRecognizerStateChanged)) {
+        return NO;
+    }
+    return YES;
+}
+
+static void wcl_applyNavPageTransition(UINavigationController *nav, BOOL isPush) {
+    CATransition *trans = [CATransition animation];
+    if (gPrefs.pageAnimMode == 2) {
+        trans.type = isPush ? kCATransitionMoveIn : kCATransitionReveal;
+        trans.subtype = isPush ? kCATransitionFromRight : kCATransitionFromLeft;
+        trans.duration = 0.28;
+        trans.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    } else {
+        trans.type = kCATransitionFade;
+        trans.duration = 0.24;
+        trans.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    }
+    trans.removedOnCompletion = YES;
+    [nav.view.layer removeAnimationForKey:kCATransition];
+    [nav.view.layer addAnimation:trans forKey:kCATransition];
+}
+
+@implementation UINavigationController (WCLPageTransition)
+
+- (void)wcl_pushViewController:(UIViewController *)viewController animated:(BOOL)animated {
+    if (self.viewControllers.count > 0 && wcl_shouldUseCustomNavTransition(self, animated)) {
+        wcl_applyNavPageTransition(self, YES);
+        [self wcl_pushViewController:viewController animated:NO];
+        return;
+    }
+    [self wcl_pushViewController:viewController animated:animated];
+}
+
+- (UIViewController *)wcl_popViewControllerAnimated:(BOOL)animated {
+    if (self.viewControllers.count > 1 && wcl_shouldUseCustomNavTransition(self, animated)) {
+        wcl_applyNavPageTransition(self, NO);
+        return [self wcl_popViewControllerAnimated:NO];
+    }
+    return [self wcl_popViewControllerAnimated:animated];
+}
+
+- (NSArray<UIViewController *> *)wcl_popToViewController:(UIViewController *)viewController animated:(BOOL)animated {
+    if (self.viewControllers.count > 1 && wcl_shouldUseCustomNavTransition(self, animated)) {
+        wcl_applyNavPageTransition(self, NO);
+        return [self wcl_popToViewController:viewController animated:NO];
+    }
+    return [self wcl_popToViewController:viewController animated:animated];
+}
+
+- (NSArray<UIViewController *> *)wcl_popToRootViewControllerAnimated:(BOOL)animated {
+    if (self.viewControllers.count > 1 && wcl_shouldUseCustomNavTransition(self, animated)) {
+        wcl_applyNavPageTransition(self, NO);
+        return [self wcl_popToRootViewControllerAnimated:NO];
+    }
+    return [self wcl_popToRootViewControllerAnimated:animated];
+}
+
+@end
 #pragma mark - 2. 全局背景 + 聊天全屏透明 + 顶栏(隐藏/渐变/玻璃化)
 
 static __weak UIViewController *gActiveChatVC = nil;
@@ -6769,6 +6870,13 @@ static void wcl_initHooks(void) {
         if (mmTabBarItemCls && wcl_classDefinesOwnMethod(mmTabBarItemCls, @selector(layoutSubviews))) {
             wcl_hookVoidNoArgMethod("MMTabBarItemView", @selector(layoutSubviews), (IMP)wcd_mmTabBarItemLayoutSubviews, (IMP *)&orig_mmTabBarItemLayoutSubviews);
         }
+
+        // 1.5 全局页面跳转过渡动画 (淡入淡出 / 翻页)
+        Class navCtrlCls = [UINavigationController class];
+        WCDSwizzleInstanceMethod(navCtrlCls, @selector(pushViewController:animated:), @selector(wcl_pushViewController:animated:));
+        WCDSwizzleInstanceMethod(navCtrlCls, @selector(popViewControllerAnimated:), @selector(wcl_popViewControllerAnimated:));
+        WCDSwizzleInstanceMethod(navCtrlCls, @selector(popToViewController:animated:), @selector(wcl_popToViewController:animated:));
+        WCDSwizzleInstanceMethod(navCtrlCls, @selector(popToRootViewControllerAnimated:), @selector(wcl_popToRootViewControllerAnimated:));
 
         // 2. 主页 Tab 控制器（全局背景 + 主页顶栏透明 + 顶栏渐变）
         wcl_hookVoidNoArgMethod("UINavigationBar", @selector(layoutSubviews), (IMP)wcl_navBarLayoutSubviews, (IMP *)&orig_navBarLayoutSubviews);
