@@ -6,10 +6,10 @@
 #import <stdlib.h>
 
 // LiquidGlass 3.3 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明 + 全页面切换动画)，保留其余全部功能。
-// Build-149 | 作者：loveyoudwg 淡
+// Build-150 | 作者：loveyoudwg 淡
 
 #ifndef WCL_BUILD_NUMBER
-#define WCL_BUILD_NUMBER "149"
+#define WCL_BUILD_NUMBER "150"
 #endif
 #define WCL_VERSION_SUBTITLE "tweak-v16-fixv5  build-" WCL_BUILD_NUMBER "  作者：loveyoudwg 淡"
 
@@ -66,7 +66,7 @@ static NSString *const kWCLNavGradientKey         = @"WCL2_Nav_Gradient";
 static NSString *const kWCLNavGlassifyKey         = @"WCL2_Nav_Glassify";
 static NSString *const kWCLSearchHideBgKey        = @"WCL2_Search_HideBg";
 static NSString *const kWCLMeshEnabledKey         = @"WCL2_MeshRefract_Enabled";
-static NSString *const kWCLPageAnimModeKey        = @"WCL2_PageAnim_Mode"; // 0=关闭, 1=淡入淡出(默认), 2=翻页
+static NSString *const kWCLPageAnimModeKey        = @"WCL2_PageAnim_Mode"; // 0=关闭, 1=淡入淡出(默认), 2=翻书
 
 static NSString *const kWCLSettingsChangedNote    = @"WCLiquidGlass2SettingsDidChange";
 
@@ -233,7 +233,7 @@ typedef struct {
     BOOL navGlassify;
     BOOL searchHideBg;
     BOOL meshEnabled;
-    NSInteger pageAnimMode;    // 0=关闭, 1=淡入淡出, 2=翻页
+    NSInteger pageAnimMode;    // 0=关闭, 1=淡入淡出, 2=翻书
 } WCLPrefs;
 
 static WCLPrefs gPrefs;
@@ -2173,7 +2173,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"点击「页面切换动画」可在「淡入淡出」「翻页」「关闭」间切换（支持底栏切页与页面进出，左滑返回保持原生跟手）。";
+    if (section == 1) return @"点击「页面切换动画」可在「淡入淡出」「翻书」「关闭」间切换（支持底栏切页与页面进出，左滑返回保持原生跟手）。";
     return nil;
 }
 
@@ -2192,7 +2192,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     if (indexPath.row == 0) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
         cell.textLabel.text = @"页面切换动画";
-        cell.detailTextLabel.text = (gPrefs.pageAnimMode == 1) ? @"淡入淡出" : ((gPrefs.pageAnimMode == 2) ? @"翻页" : @"关闭");
+        cell.detailTextLabel.text = (gPrefs.pageAnimMode == 1) ? @"淡入淡出" : ((gPrefs.pageAnimMode == 2) ? @"翻书" : @"关闭");
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
@@ -2432,9 +2432,10 @@ static void wcd_applyTabContentTransition(UITabBar *tabBar, NSInteger direction)
 
     CATransition *trans = [CATransition animation];
     if (gPrefs.pageAnimMode == 2) {
-        trans.type = kCATransitionPush;
-        trans.subtype = (direction < 0) ? kCATransitionFromLeft : kCATransitionFromRight;
-        trans.duration = 0.26;
+        // 真实 3D 翻书卷页动画：向后切换翻开书页（pageCurl），向前切换合回书页（pageUnCurl）
+        trans.type = (direction < 0) ? @"pageUnCurl" : @"pageCurl";
+        trans.subtype = kCATransitionFromRight;
+        trans.duration = 0.42;
         trans.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     } else {
         trans.type = kCATransitionFade;
@@ -3699,9 +3700,10 @@ static BOOL wcl_shouldUseCustomNavTransition(UINavigationController *nav, BOOL a
 static void wcl_applyNavPageTransition(UINavigationController *nav, BOOL isPush) {
     CATransition *trans = [CATransition animation];
     if (gPrefs.pageAnimMode == 2) {
-        trans.type = isPush ? kCATransitionMoveIn : kCATransitionReveal;
-        trans.subtype = isPush ? kCATransitionFromRight : kCATransitionFromLeft;
-        trans.duration = 0.28;
+        // 真实 3D 翻书卷页动画：进入下一页向上翻开（pageCurl），返回上一页合回（pageUnCurl）
+        trans.type = isPush ? @"pageCurl" : @"pageUnCurl";
+        trans.subtype = kCATransitionFromRight;
+        trans.duration = 0.44;
         trans.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     } else {
         trans.type = kCATransitionFade;
