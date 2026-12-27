@@ -6,10 +6,10 @@
 #import <stdlib.h>
 
 // LiquidGlass 3.3 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明 + 全页面切换动画)，保留其余全部功能。
-// Build-150 | 作者：loveyoudwg 淡
+// Build-151 | 作者：loveyoudwg 淡
 
 #ifndef WCL_BUILD_NUMBER
-#define WCL_BUILD_NUMBER "150"
+#define WCL_BUILD_NUMBER "151"
 #endif
 #define WCL_VERSION_SUBTITLE "tweak-v16-fixv5  build-" WCL_BUILD_NUMBER "  作者：loveyoudwg 淡"
 
@@ -5251,14 +5251,13 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    // 输入框与气泡保持一致的轻白雾液态玻璃参数
-    glass.lensClearCenterMode = NO;
-    CGFloat inputFogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
-    UIColor *inputFogTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, inputFogAlpha);
-    [glass syncWithGlobalParams:inputFogTint];
-    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
-    glass.transparentMode = gPrefs.transparentMode;
+    // 高透通透水晶液态玻璃参数（同步自 v12 fix）
+    glass.lensClearCenterMode = YES;
+    UIColor *inputCrystalTint = wcl_dynamicPair(gGlassLightColor, gGlassDarkColor, 0.08);
+    [glass syncWithGlobalParams:inputCrystalTint];
+    glass.refractionNorm = 0.85;
+    glass.blurRadius = 0.0;
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
     [glass applyBackdropEffectsIfNeeded];
     CGRect target = self.bounds;
@@ -6004,16 +6003,16 @@ static void wcl_updateVoiceTransGlass(UIView *cellView, UIView *voiceBgImg, CGRe
     wcl_removeVoiceTransGlasses(cellView, glass, 0);
 
     if (glass.hidden) glass.hidden = NO;
-    // 轻白雾液态玻璃：更透背景 + 柔和白雾底色 + 边缘折射与高光
-    glass.lensClearCenterMode = NO;
-    CGFloat fogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
+    // 高透通透水晶液态玻璃参数（同步自 v12 fix）
+    glass.lensClearCenterMode = YES;
+    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, fogAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, fogAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
-    glass.transparentMode = gPrefs.transparentMode;
+    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
+    glass.blurRadius = 0.0;
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = 20.0;
     glass.segmentMode = WCLBubbleSegmentSingle;
@@ -6128,16 +6127,16 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    // 轻白雾液态玻璃：更透背景 + 柔和白雾底色 + 边缘折射与高光
-    glass.lensClearCenterMode = NO;
-    CGFloat fogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
+    // 高透通透水晶液态玻璃参数（同步自 v12 fix）
+    glass.lensClearCenterMode = YES;
+    CGFloat crystalAlpha = MAX(0.03, MIN(0.16, gPrefs.bubbleBgAlpha * 0.55));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, fogAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, fogAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, crystalAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, crystalAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
-    glass.transparentMode = gPrefs.transparentMode;
+    glass.refractionNorm = MAX(0.82, wcl_normalizedRefraction());
+    glass.blurRadius = 0.0;
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
     glass.maxCornerRadius = isPay ? 22.0 : 20.0;
     [glass applyBackdropEffectsIfNeeded];
