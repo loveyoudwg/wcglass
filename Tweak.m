@@ -2217,7 +2217,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
                                                                                 attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:32.0 weight:UIFontWeightBold]
     }];
-    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v16-fixv5"
+    [titleAttr appendAttributedString:[[NSAttributedString alloc] initWithString:@" tweak-v16-fixv5-fade"
                                                                       attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular],
         NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
@@ -2387,6 +2387,36 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
     return nil;
 }
 
+// 仅对 UITabBarController 内容容器（UITransitionView）施加柔和淡入淡出过渡，
+// 避开底栏与滑块本身，确保底栏全程丝滑跟手不闪烁
+static void wcd_applyTabContentFadeTransition(UITabBar *tabBar) {
+    if (!tabBar) return;
+    UITabBarController *tbc = wcd_findTabBarController(tabBar);
+    if (!tbc || !tbc.isViewLoaded || !tbc.view) return;
+
+    UIView *contentContainer = nil;
+    for (UIView *sub in tbc.view.subviews) {
+        if (sub == tabBar || [sub isKindOfClass:[UITabBar class]]) continue;
+        NSString *cls = NSStringFromClass([sub class]);
+        if ([cls containsString:@"UITransitionView"]) {
+            contentContainer = sub;
+            break;
+        }
+        if (!contentContainer && CGRectGetHeight(sub.bounds) > CGRectGetHeight(tbc.view.bounds) * 0.5) {
+            contentContainer = sub;
+        }
+    }
+    if (!contentContainer) return;
+
+    CATransition *fade = [CATransition animation];
+    fade.type = kCATransitionFade;
+    fade.duration = 0.20;
+    fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    fade.removedOnCompletion = YES;
+    [contentContainer.layer removeAnimationForKey:@"WCDTabContentFade"];
+    [contentContainer.layer addAnimation:fade forKey:@"WCDTabContentFade"];
+}
+
 @implementation WCLActionHelper
 + (instancetype)shared {
     static WCLActionHelper *inst = nil;
@@ -2457,10 +2487,12 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
         if (g.state == UIGestureRecognizerStateEnded && targetIdx >= 0 && targetIdx < (NSInteger)tabBar.items.count) {
             UITabBarController *tbc = wcd_findTabBarController(tabBar);
             if (tbc && tbc.selectedIndex != (NSUInteger)targetIdx) {
+                wcd_applyTabContentFadeTransition(tabBar);
                 tbc.selectedIndex = (NSUInteger)targetIdx;
             } else if (tabBar.delegate && [tabBar.delegate respondsToSelector:@selector(tabBar:didSelectItem:)]) {
                 UITabBarItem *item = tabBar.items[targetIdx];
                 if (tabBar.selectedItem != item) {
+                    wcd_applyTabContentFadeTransition(tabBar);
                     tabBar.selectedItem = item;
                     [tabBar.delegate tabBar:tabBar didSelectItem:item];
                 }
@@ -2818,10 +2850,12 @@ static UITabBarController *wcd_findTabBarController(UITabBar *tabBar) {
 
     UITabBarController *tbc = wcd_findTabBarController(tabBar);
     if (tbc && tbc.selectedIndex != (NSUInteger)targetIdx) {
+        wcd_applyTabContentFadeTransition(tabBar);
         tbc.selectedIndex = (NSUInteger)targetIdx;
     } else if (tabBar.delegate && [tabBar.delegate respondsToSelector:@selector(tabBar:didSelectItem:)]) {
         UITabBarItem *item = tabBar.items[targetIdx];
         if (tabBar.selectedItem != item) {
+            wcd_applyTabContentFadeTransition(tabBar);
             tabBar.selectedItem = item;
             [tabBar.delegate tabBar:tabBar didSelectItem:item];
         }
@@ -3577,6 +3611,10 @@ static void wcd_mmTabBarLayoutSubviews(UITabBar *self, SEL _cmd) {
 }
 
 - (void)wcd_setSelectedItem:(UITabBarItem *)selectedItem {
+    BOOL shouldFade = (selectedItem != nil && self.selectedItem != nil && selectedItem != self.selectedItem && wcd_isWeChatMainTabBar(self));
+    if (shouldFade) {
+        wcd_applyTabContentFadeTransition(self);
+    }
     [self wcd_setSelectedItem:selectedItem];
 
     if (!wcd_isWeChatMainTabBar(self)) return;
