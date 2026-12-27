@@ -6,10 +6,10 @@
 #import <stdlib.h>
 
 // LiquidGlass 3.3 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明 + 全页面切换动画)，保留其余全部功能。
-// Build-151 | 作者：loveyoudwg 淡
+// Build-152 | 作者：loveyoudwg 淡
 
 #ifndef WCL_BUILD_NUMBER
-#define WCL_BUILD_NUMBER "151"
+#define WCL_BUILD_NUMBER "152"
 #endif
 #define WCL_VERSION_SUBTITLE "tweak-v16-fixv5  build-" WCL_BUILD_NUMBER "  作者：loveyoudwg 淡"
 
@@ -3266,14 +3266,13 @@ static void wcd_applyTabContentTransition(UITabBar *tabBar, NSInteger direction)
 - (void)updateAppearance {
     BOOL isDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
 
-    // 外层：高通透水晶玻璃（极低底色白雾 + 极轻模糊，清晰透出底层内容）
+    // 外层：高通透水光底栏（极低白雾 + 轻模糊，同步自 tweak-v12-fix）
     UIColor *outerTint = isDark
-        ? [UIColor colorWithWhite:0.08 alpha:0.09]
-        : [UIColor colorWithWhite:1.0 alpha:0.03];
+        ? [UIColor colorWithWhite:0.10 alpha:0.16]
+        : [UIColor colorWithWhite:1.0 alpha:0.08];
     [self.outerGlass syncWithGlobalParams:outerTint];
-    self.outerGlass.refractionNorm = 0.72;
-    self.outerGlass.blurRadius = 0.6;
-    self.outerGlass.transparentMode = YES;
+    self.outerGlass.refractionNorm = 0.60;
+    self.outerGlass.blurRadius = 1.6;
     self.outerGlass.meshEnabled = YES;
     [self.outerGlass applyBackdropEffectsIfNeeded];
 
@@ -3291,8 +3290,8 @@ static void wcd_applyTabContentTransition(UITabBar *tabBar, NSInteger direction)
     [self.selectionLens applyBackdropEffectsIfNeeded];
 
     self.outerBorderLayer.strokeColor = isDark
-        ? [UIColor colorWithWhite:1.0 alpha:0.26].CGColor
-        : [UIColor colorWithWhite:1.0 alpha:0.45].CGColor;
+        ? [UIColor colorWithWhite:1.0 alpha:0.22].CGColor
+        : [UIColor colorWithWhite:0.0 alpha:0.08].CGColor;
 }
 
 @end
