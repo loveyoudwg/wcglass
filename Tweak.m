@@ -6,12 +6,12 @@
 #import <stdlib.h>
 
 // LiquidGlass 3.3 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明 + 全页面切换动画)，保留其余全部功能。
-// Build-154 (白雾版+全局动画) | 作者：loveyoudwg 淡
+// Build-155 (图样胶囊气泡+输入框) | 作者：loveyoudwg 淡
 
 #ifndef WCL_BUILD_NUMBER
-#define WCL_BUILD_NUMBER "154"
+#define WCL_BUILD_NUMBER "155"
 #endif
-#define WCL_VERSION_SUBTITLE "tweak-v16-白雾版  build-" WCL_BUILD_NUMBER "  作者：loveyoudwg 淡"
+#define WCL_VERSION_SUBTITLE "tweak-v16-胶囊液态版  build-" WCL_BUILD_NUMBER "  作者：loveyoudwg 淡"
 
 #pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
@@ -67,12 +67,6 @@ static NSString *const kWCLNavGlassifyKey         = @"WCL2_Nav_Glassify";
 static NSString *const kWCLSearchHideBgKey        = @"WCL2_Search_HideBg";
 static NSString *const kWCLMeshEnabledKey         = @"WCL2_MeshRefract_Enabled";
 static NSString *const kWCLPageAnimModeKey        = @"WCL2_PageAnim_Mode"; // 0=关闭, 1=淡入淡出(默认), 2=翻书
-
-// 全局消息/列表动画 (移植自 GlobalAnimation.dylib)
-static NSString *const kWCLMsgAnimEnabledKey      = @"WCL2_MsgAnim_Enabled";
-static NSString *const kWCLMsgAnimOnlyChatKey     = @"WCL2_MsgAnim_OnlyChat";
-static NSString *const kWCLMsgAnimTypeKey         = @"WCL2_MsgAnim_Type";     // 0=淡入 1=滑入 2=缩放 3=侧滑 4=旋转 5=弹跳 6=左滑 7=翻转
-static NSString *const kWCLMsgAnimDurationKey     = @"WCL2_MsgAnim_Duration"; // 0.15 ~ 1.00
 
 static NSString *const kWCLSettingsChangedNote    = @"WCLiquidGlass2SettingsDidChange";
 
@@ -143,8 +137,6 @@ static char kWCLOrigWallpaperFrameKey;
 static char kWCLBlockedBubbleKey;
 static char kWCLInputBusyKey;
 static char kWCLElasticHookedKey;
-static char kWCLMsgAnimLastSecKey;
-static char kWCLMsgAnimDoneKey;
 
 #pragma mark - Color & Hex Helpers
 
@@ -242,11 +234,6 @@ typedef struct {
     BOOL searchHideBg;
     BOOL meshEnabled;
     NSInteger pageAnimMode;    // 0=关闭, 1=淡入淡出, 2=翻书
-
-    BOOL msgAnimEnabled;
-    BOOL msgAnimOnlyChat;
-    NSInteger msgAnimType;
-    CGFloat msgAnimDuration;
 } WCLPrefs;
 
 static WCLPrefs gPrefs;
@@ -288,8 +275,8 @@ static void wcl_loadPrefs(void) {
     gPrefs.bubbleEnabled      = wcl_udBool(ud, kWCLBubbleEnabledKey, YES);
     gBubbleInLightBg   = wcl_colorFromHex(wcl_udHex(ud, kWCLBubbleInLightBgKey, @"#FFFFFF"), [UIColor whiteColor]);
     gBubbleInDarkBg    = wcl_colorFromHex(wcl_udHex(ud, kWCLBubbleInDarkBgKey, @"#292929"), [UIColor colorWithWhite:0.16 alpha:1.0]);
-    gBubbleOutLightBg  = wcl_colorFromHex(wcl_udHex(ud, kWCLBubbleOutLightBgKey, @"#6ED173"), [UIColor colorWithRed:0.43 green:0.82 blue:0.45 alpha:1.0]);
-    gBubbleOutDarkBg   = wcl_colorFromHex(wcl_udHex(ud, kWCLBubbleOutDarkBgKey, @"#2E8540"), [UIColor colorWithRed:0.18 green:0.52 blue:0.25 alpha:1.0]);
+    gBubbleOutLightBg  = wcl_colorFromHex(wcl_udHex(ud, kWCLBubbleOutLightBgKey, @"#FFFFFF"), [UIColor whiteColor]);
+    gBubbleOutDarkBg   = wcl_colorFromHex(wcl_udHex(ud, kWCLBubbleOutDarkBgKey, @"#292929"), [UIColor colorWithWhite:0.16 alpha:1.0]);
     gPrefs.bubbleBgAlpha      = wcl_udFloat(ud, kWCLBubbleBgAlphaKey, 0.22);
 
     gBubbleInLightText  = wcl_colorFromHex(wcl_udHex(ud, kWCLBubbleInLightTextKey, @"#141414"), [UIColor colorWithWhite:0.08 alpha:1.0]);
@@ -308,11 +295,6 @@ static void wcl_loadPrefs(void) {
     gPrefs.searchHideBg       = wcl_udBool(ud, kWCLSearchHideBgKey, YES);
     gPrefs.meshEnabled        = wcl_udBool(ud, kWCLMeshEnabledKey, NO);
     gPrefs.pageAnimMode       = ([ud objectForKey:kWCLPageAnimModeKey] == nil) ? 1 : [ud integerForKey:kWCLPageAnimModeKey];
-
-    gPrefs.msgAnimEnabled     = wcl_udBool(ud, kWCLMsgAnimEnabledKey, YES);
-    gPrefs.msgAnimOnlyChat    = wcl_udBool(ud, kWCLMsgAnimOnlyChatKey, YES);
-    gPrefs.msgAnimType        = ([ud objectForKey:kWCLMsgAnimTypeKey] == nil) ? 1 : [ud integerForKey:kWCLMsgAnimTypeKey];
-    gPrefs.msgAnimDuration    = wcl_udFloat(ud, kWCLMsgAnimDurationKey, 0.35);
 }
 
 static void wcl_notifyChanged(void) {
@@ -330,8 +312,7 @@ static void wcl_resetAllDefaults(void) {
         kWCLBubbleInLightTextKey, kWCLBubbleInDarkTextKey, kWCLBubbleOutLightTextKey, kWCLBubbleOutDarkTextKey,
         kWCLInputHideBgKey, kWCLInputGlassifyKey, kWCLMenuGlassEnabledKey,
         kWCLGlobalBgEnabledKey, kWCLNavHideBgKey, kWCLNavGradientKey, kWCLNavGlassifyKey,
-        kWCLSearchHideBgKey, kWCLMeshEnabledKey, kWCLPageAnimModeKey,
-        kWCLMsgAnimEnabledKey, kWCLMsgAnimOnlyChatKey, kWCLMsgAnimTypeKey, kWCLMsgAnimDurationKey
+        kWCLSearchHideBgKey, kWCLMeshEnabledKey, kWCLPageAnimModeKey
     ];
     for (NSString *k in keys) {
         [ud removeObjectForKey:k];
@@ -1428,12 +1409,14 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     self.cornerGlossLayer.shadowOpacity = (float)MIN(1.0, (dark ? 0.55 : 0.95) * r);
     self.cornerGlossLayer.shadowRadius = 3.0;
 
-    // 基础极细玻璃轮廓
-    if (self.lensClearCenterMode) {
+    BOOL isPillChat = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLVoiceTransGlassTag || isInputGlass || self.tag == kWCLChatBtnTag);
+
+    // 基础极细玻璃轮廓（图样胶囊气泡：明亮通透的银白玻璃细边）
+    if (self.lensClearCenterMode || isPillChat) {
         self.clipLayer.borderColor = dark
-            ? [UIColor colorWithWhite:1.0 alpha:0.28].CGColor
-            : [UIColor colorWithWhite:1.0 alpha:0.65].CGColor;
-        self.clipLayer.borderWidth = 1.2 / scale;
+            ? [UIColor colorWithWhite:1.0 alpha:0.32].CGColor
+            : [UIColor colorWithWhite:1.0 alpha:0.68].CGColor;
+        self.clipLayer.borderWidth = 1.25 / scale;
     } else {
         self.clipLayer.borderColor = dark
             ? [UIColor colorWithWhite:1.0 alpha:0.16].CGColor
@@ -1441,26 +1424,41 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.clipLayer.borderWidth = 1.0 / scale;
     }
 
-    // 135° 对角边缘高光（左上与右下角最亮，中段通透）
-    CGFloat rimPeak = (dark ? 0.68 : 0.94) * (self.lensClearCenterMode ? 1.0 : (0.72 + 0.28 * r));
-    CGFloat rimMid  = (dark ? 0.12 : 0.22) * r;
+    // 135° 对角边缘高光（图样：左上与右下角高亮锐利，整圈银白液态玻璃质感）
+    CGFloat rimPeak = isPillChat
+        ? (dark ? 0.82 : 0.98)
+        : ((dark ? 0.68 : 0.94) * (self.lensClearCenterMode ? 1.0 : (0.72 + 0.28 * r)));
+    CGFloat rimMid  = isPillChat
+        ? (dark ? 0.24 : 0.42)
+        : ((dark ? 0.12 : 0.22) * r);
     self.rimHighlightLayer.colors = @[
         (id)[UIColor colorWithWhite:1.0 alpha:rimPeak].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:rimMid].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:rimMid * 0.35].CGColor,
+        (id)[UIColor colorWithWhite:1.0 alpha:rimMid * 0.45].CGColor,
         (id)[UIColor colorWithWhite:1.0 alpha:rimMid * 1.15].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:rimPeak * 0.82].CGColor
+        (id)[UIColor colorWithWhite:1.0 alpha:rimPeak * 0.88].CGColor
     ];
 
-    // 棱镜边缘色散（冷青 -> 透明 -> 柔紫，强化红圈镜片内折射高光）
-    CGFloat abAlpha = (dark ? 0.34 : (self.lensClearCenterMode ? 0.52 : 0.26)) * (0.65 + 0.35 * r);
-    self.chromaticRimLayer.colors = @[
-        (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:abAlpha].CGColor,
-        (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:0.0].CGColor,
-        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
-        (id)[UIColor colorWithRed:0.84 green:0.64 blue:1.00 alpha:0.0].CGColor,
-        (id)[UIColor colorWithRed:0.84 green:0.64 blue:1.00 alpha:abAlpha * 0.90].CGColor
-    ];
+    // 棱镜边缘色散（聊天气泡/输入框改为纯净银白内反光，无杂色偏紫；底栏滑块保留棱镜色散）
+    if (isPillChat) {
+        CGFloat innerGlow = dark ? 0.16 : 0.28;
+        self.chromaticRimLayer.colors = @[
+            (id)[UIColor colorWithWhite:1.0 alpha:innerGlow].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:innerGlow * 0.85].CGColor
+        ];
+    } else {
+        CGFloat abAlpha = (dark ? 0.34 : (self.lensClearCenterMode ? 0.52 : 0.26)) * (0.65 + 0.35 * r);
+        self.chromaticRimLayer.colors = @[
+            (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:abAlpha].CGColor,
+            (id)[UIColor colorWithRed:0.48 green:0.90 blue:1.00 alpha:0.0].CGColor,
+            (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor,
+            (id)[UIColor colorWithRed:0.84 green:0.64 blue:1.00 alpha:0.0].CGColor,
+            (id)[UIColor colorWithRed:0.84 green:0.64 blue:1.00 alpha:abAlpha * 0.90].CGColor
+        ];
+    }
 
     if (self.enableShadow && self.segmentMode == WCLBubbleSegmentSingle) {
         self.layer.shadowOpacity = dark ? 0.28f : 0.10f;
@@ -1744,7 +1742,8 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.chromaticRimLayer.hidden = isInputGlass;
 
         if (CGRectGetWidth(rimBounds) > 4.0 && CGRectGetHeight(rimBounds) > 4.0) {
-            CGFloat rimLineW = isSplit ? 1.0 : ((self.lensClearCenterMode || isInputGlass) ? 1.4 : 1.15);
+            BOOL isPillChatRim = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLVoiceTransGlassTag || self.tag == kWCLInputGlassTag || self.tag == kWCLChatBtnTag);
+            CGFloat rimLineW = isSplit ? 1.0 : ((self.lensClearCenterMode || isPillChatRim) ? 1.45 : 1.15);
             CGRect rimRect = CGRectInset(rimBounds, rimLineW * 0.5, isSplit ? 0.0 : rimLineW * 0.5);
             if (self.segmentMode == WCLBubbleSegmentTop) {
                 rimRect.origin.y += rimLineW * 0.5;
@@ -2136,8 +2135,8 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     if (indexPath.section == 1) {
         if (indexPath.row == 0) return [[WCLColorCell alloc] initWithTitle:@"对方浅色背景" hex:wcl_udHex(ud, kWCLBubbleInLightBgKey, @"#FFFFFF")];
         if (indexPath.row == 1) return [[WCLColorCell alloc] initWithTitle:@"对方深色背景" hex:wcl_udHex(ud, kWCLBubbleInDarkBgKey, @"#292929")];
-        if (indexPath.row == 2) return [[WCLColorCell alloc] initWithTitle:@"我方浅色背景" hex:wcl_udHex(ud, kWCLBubbleOutLightBgKey, @"#6ED173")];
-        if (indexPath.row == 3) return [[WCLColorCell alloc] initWithTitle:@"我方深色背景" hex:wcl_udHex(ud, kWCLBubbleOutDarkBgKey, @"#2E8540")];
+        if (indexPath.row == 2) return [[WCLColorCell alloc] initWithTitle:@"我方浅色背景" hex:wcl_udHex(ud, kWCLBubbleOutLightBgKey, @"#FFFFFF")];
+        if (indexPath.row == 3) return [[WCLColorCell alloc] initWithTitle:@"我方深色背景" hex:wcl_udHex(ud, kWCLBubbleOutDarkBgKey, @"#292929")];
         return [[WCLSliderCell alloc] initWithTitle:@"背景透明度" min:0.0 max:1.0 value:(float)gPrefs.bubbleBgAlpha format:@"%.2f" onChange:^(float val) {
             [[NSUserDefaults standardUserDefaults] setDouble:val forKey:kWCLBubbleBgAlphaKey];
             wcl_notifyChanged();
@@ -2230,69 +2229,6 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 
 @end
 
-// --- Sub-page 3: 全局动画 (8种消息/列表动画) ---
-@interface WCLMsgAnimSettingsViewController : WCLSettingsBaseVC
-@end
-
-@implementation WCLMsgAnimSettingsViewController
-
-+ (NSArray<NSString *> *)animTypeNames {
-    return @[@"淡入", @"滑入", @"缩放", @"侧滑", @"旋转", @"弹跳", @"左滑", @"翻转"];
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"全局动画";
-}
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
-
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return @"开关与范围";
-    if (section == 1) return @"动画效果（8种）";
-    return @"动画时长";
-}
-
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return @"关闭「只在聊天界面生效」后，将在微信所有列表界面（主页、通讯录、朋友圈等）生效。";
-    return nil;
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 2;
-    if (section == 1) return 8;
-    return 1;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section == 0) {
-        if (indexPath.row == 0) return [self switchCellWithTitle:@"启用消息动画" on:gPrefs.msgAnimEnabled key:kWCLMsgAnimEnabledKey];
-        return [self switchCellWithTitle:@"只在聊天界面生效" on:gPrefs.msgAnimOnlyChat key:kWCLMsgAnimOnlyChatKey];
-    }
-    if (indexPath.section == 1) {
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        NSArray<NSString *> *names = [[self class] animTypeNames];
-        cell.textLabel.text = names[indexPath.row];
-        cell.accessoryType = (gPrefs.msgAnimType == indexPath.row) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-        return cell;
-    }
-    return [[WCLSliderCell alloc] initWithTitle:@"动画时长" min:0.15 max:1.00 value:(float)gPrefs.msgAnimDuration format:@"%.2fs" onChange:^(float val) {
-        [[NSUserDefaults standardUserDefaults] setDouble:val forKey:kWCLMsgAnimDurationKey];
-        wcl_notifyChanged();
-    }];
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section == 1) {
-        [[NSUserDefaults standardUserDefaults] setInteger:indexPath.row forKey:kWCLMsgAnimTypeKey];
-        wcl_notifyChanged();
-        [tableView reloadSections:[NSIndexSet indexSetWithIndex:1] withRowAnimation:UITableViewRowAnimationNone];
-    }
-}
-
-@end
-
 // --- Main Page: 液态玻璃 3.3 ---
 @interface WCLGlassSettingsViewController : WCLSettingsBaseVC
 @end
@@ -2366,7 +2302,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 1;
     if (section == 1) return 6;
-    return 3;
+    return 2;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -2396,7 +2332,7 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         }];
     }
     UITableViewCell *navCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    navCell.textLabel.text = (indexPath.row == 0) ? @"聊天界面" : ((indexPath.row == 1) ? @"全局动画" : @"其他设置");
+    navCell.textLabel.text = (indexPath.row == 0) ? @"聊天界面" : @"其他设置";
     navCell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return navCell;
 }
@@ -2410,8 +2346,6 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         if (indexPath.row == 0) {
             [self.navigationController pushViewController:[WCLChatSettingsViewController new] animated:YES];
         } else if (indexPath.row == 1) {
-            [self.navigationController pushViewController:[WCLMsgAnimSettingsViewController new] animated:YES];
-        } else if (indexPath.row == 2) {
             [self.navigationController pushViewController:[WCLOtherSettingsViewController new] animated:YES];
         }
     }
@@ -3839,162 +3773,6 @@ static void wcl_applyNavPageTransition(UINavigationController *nav, BOOL isPush)
 }
 
 @end
-#pragma mark - 1.6 全局消息/列表动画 (移植自 GlobalAnimation.dylib，支持 8 种动画)
-
-static BOOL wcl_isChatTableView(UITableView *tableView) {
-    UIResponder *r = tableView.nextResponder;
-    while (r) {
-        if ([r isKindOfClass:[UIViewController class]]) {
-            NSString *cls = NSStringFromClass([r class]);
-            if ([cls containsString:@"BaseMsgContentViewController"] ||
-                [cls containsString:@"MsgContentViewController"] ||
-                [cls containsString:@"TextStateHistoryViewController"]) {
-                return YES;
-            }
-            return NO;
-        }
-        r = r.nextResponder;
-    }
-    return NO;
-}
-
-static void wcl_applyCellAnimation(UIView *cell) {
-    if (!cell || !gPrefs.masterEnabled || !gPrefs.msgAnimEnabled) return;
-    if ([objc_getAssociatedObject(cell, &kWCLMsgAnimDoneKey) boolValue]) return;
-    objc_setAssociatedObject(cell, &kWCLMsgAnimDoneKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-    CGFloat dur = MAX(0.15, MIN(1.00, gPrefs.msgAnimDuration));
-    NSInteger type = gPrefs.msgAnimType;
-
-    switch (type) {
-        case 0: { // 淡入
-            cell.alpha = 0.0;
-            [UIView animateWithDuration:dur animations:^{ cell.alpha = 1.0; }];
-            break;
-        }
-        case 1: { // 滑入 (从下方滑入)
-            cell.alpha = 0.0;
-            cell.transform = CGAffineTransformMakeTranslation(0, 36.0);
-            [UIView animateWithDuration:dur delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.4 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-                cell.alpha = 1.0;
-                cell.transform = CGAffineTransformIdentity;
-            } completion:nil];
-            break;
-        }
-        case 2: { // 缩放
-            cell.alpha = 0.0;
-            cell.transform = CGAffineTransformMakeScale(0.82, 0.82);
-            [UIView animateWithDuration:dur delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.5 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-                cell.alpha = 1.0;
-                cell.transform = CGAffineTransformIdentity;
-            } completion:nil];
-            break;
-        }
-        case 3: { // 侧滑 (从右侧滑入)
-            cell.alpha = 0.0;
-            cell.transform = CGAffineTransformMakeTranslation(60.0, 0);
-            [UIView animateWithDuration:dur delay:0 usingSpringWithDamping:0.84 initialSpringVelocity:0.4 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-                cell.alpha = 1.0;
-                cell.transform = CGAffineTransformIdentity;
-            } completion:nil];
-            break;
-        }
-        case 4: { // 旋转
-            cell.alpha = 0.0;
-            cell.transform = CGAffineTransformConcat(CGAffineTransformMakeRotation((CGFloat)(M_PI / 18.0)), CGAffineTransformMakeScale(0.92, 0.92));
-            [UIView animateWithDuration:dur delay:0 usingSpringWithDamping:0.76 initialSpringVelocity:0.5 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-                cell.alpha = 1.0;
-                cell.transform = CGAffineTransformIdentity;
-            } completion:nil];
-            break;
-        }
-        case 5: { // 弹跳
-            cell.alpha = 0.0;
-            cell.transform = CGAffineTransformMakeScale(0.68, 0.68);
-            [UIView animateWithDuration:MAX(0.32, dur) delay:0 usingSpringWithDamping:0.52 initialSpringVelocity:0.85 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-                cell.alpha = 1.0;
-                cell.transform = CGAffineTransformIdentity;
-            } completion:nil];
-            break;
-        }
-        case 6: { // 左滑 (从左侧滑入)
-            cell.alpha = 0.0;
-            cell.transform = CGAffineTransformMakeTranslation(-60.0, 0);
-            [UIView animateWithDuration:dur delay:0 usingSpringWithDamping:0.84 initialSpringVelocity:0.4 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-                cell.alpha = 1.0;
-                cell.transform = CGAffineTransformIdentity;
-            } completion:nil];
-            break;
-        }
-        case 7: { // 翻转 (3D 翻转)
-            cell.alpha = 0.0;
-            CATransform3D t = CATransform3DIdentity;
-            t.m34 = -1.0 / 600.0;
-            cell.layer.transform = CATransform3DRotate(t, (CGFloat)(M_PI * 0.35), 1.0, 0.0, 0.0);
-            [UIView animateWithDuration:dur delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.4 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-                cell.alpha = 1.0;
-                cell.layer.transform = CATransform3DIdentity;
-            } completion:nil];
-            break;
-        }
-        default: {
-            cell.alpha = 0.0;
-            [UIView animateWithDuration:dur animations:^{ cell.alpha = 1.0; }];
-            break;
-        }
-    }
-}
-
-@implementation UITableView (WCLMsgAnimation)
-
-- (void)wcl_animReloadData {
-    [self wcl_animReloadData];
-    if (!gPrefs.masterEnabled || !gPrefs.msgAnimEnabled) return;
-    if (gPrefs.msgAnimOnlyChat && !wcl_isChatTableView(self)) return;
-
-    NSInteger curSections = self.numberOfSections;
-    NSNumber *lastSecObj = objc_getAssociatedObject(self, &kWCLMsgAnimLastSecKey);
-    objc_setAssociatedObject(self, &kWCLMsgAnimLastSecKey, @(curSections), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-    __weak UITableView *weakTable = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UITableView *tb = weakTable;
-        if (!tb || !tb.window) return;
-        NSArray<UITableViewCell *> *cells = tb.visibleCells;
-        if (cells.count == 0) return;
-
-        if (!lastSecObj) {
-            // 首次加载：对最后一条可见消息应用动画
-            wcl_applyCellAnimation(cells.lastObject);
-        } else {
-            NSInteger prevSections = lastSecObj.integerValue;
-            if (curSections > prevSections) {
-                for (UITableViewCell *cell in cells) {
-                    NSIndexPath *ip = [tb indexPathForCell:cell];
-                    if (ip && ip.section >= prevSections) {
-                        wcl_applyCellAnimation(cell);
-                    }
-                }
-            } else if (!gPrefs.msgAnimOnlyChat) {
-                for (UITableViewCell *cell in cells) {
-                    wcl_applyCellAnimation(cell);
-                }
-            }
-        }
-    });
-}
-
-@end
-
-@implementation UITableViewCell (WCLMsgAnimation)
-
-- (void)wcl_animPrepareForReuse {
-    [self wcl_animPrepareForReuse];
-    objc_setAssociatedObject(self, &kWCLMsgAnimDoneKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
-@end
-
 #pragma mark - 2. 全局背景 + 聊天全屏透明 + 顶栏(隐藏/渐变/玻璃化)
 
 static __weak UIViewController *gActiveChatVC = nil;
@@ -5488,21 +5266,23 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
         glass = [[WCLLiquidCapsuleView alloc] initWithFrame:self.bounds];
         glass.tag = kWCLInputGlassTag;
         glass.capsuleMode = YES;
-        glass.maxCornerRadius = 22.0;
+        glass.maxCornerRadius = 24.0;
         glass.enableShadow = YES;
-        glass.lensClearCenterMode = YES;
+        glass.lensClearCenterMode = NO;
         [self insertSubview:glass atIndex:0];
     }
     if (glass.hidden) glass.hidden = NO;
 
-    // 输入框与气泡保持一致的轻白雾液态玻璃参数（白雾版）
+    // 图样胶囊液态玻璃输入框：全圆角胶囊 + 丝滑轻透白玻璃 + 锐利亮白高光边
+    glass.capsuleMode = YES;
+    glass.maxCornerRadius = 24.0;
     glass.lensClearCenterMode = NO;
-    CGFloat inputFogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
-    UIColor *inputFogTint = wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, inputFogAlpha);
-    [glass syncWithGlobalParams:inputFogTint];
-    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
-    glass.transparentMode = gPrefs.transparentMode;
+    CGFloat inputPillAlpha = MAX(0.14, MIN(0.32, gPrefs.bubbleBgAlpha * 0.80));
+    UIColor *inputPillTint = wcl_dynamicPair([UIColor whiteColor], [UIColor colorWithWhite:0.16 alpha:1.0], inputPillAlpha);
+    [glass syncWithGlobalParams:inputPillTint];
+    glass.refractionNorm = MAX(0.84, wcl_normalizedRefraction());
+    glass.blurRadius = 2.0;
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
     [glass applyBackdropEffectsIfNeeded];
     CGRect target = self.bounds;
@@ -6248,18 +6028,19 @@ static void wcl_updateVoiceTransGlass(UIView *cellView, UIView *voiceBgImg, CGRe
     wcl_removeVoiceTransGlasses(cellView, glass, 0);
 
     if (glass.hidden) glass.hidden = NO;
-    // 轻白雾液态玻璃：更透背景 + 柔和白雾底色 + 边缘折射与高光（白雾版）
+    // 图样胶囊液态玻璃气泡：全圆角胶囊 + 无色清透轻柔磨砂 + 锐利银白高光边
+    glass.capsuleMode = YES;
     glass.lensClearCenterMode = NO;
-    CGFloat fogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
+    CGFloat pillAlpha = MAX(0.06, MIN(0.24, gPrefs.bubbleBgAlpha * 0.48));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, fogAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, fogAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, pillAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, pillAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
-    glass.transparentMode = gPrefs.transparentMode;
+    glass.refractionNorm = MAX(0.84, wcl_normalizedRefraction());
+    glass.blurRadius = 1.5;
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
-    glass.maxCornerRadius = 20.0;
+    glass.maxCornerRadius = 24.0;
     glass.segmentMode = WCLBubbleSegmentSingle;
     [glass applyBackdropEffectsIfNeeded];
 
@@ -6372,18 +6153,19 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    // 轻白雾液态玻璃：更透背景 + 柔和白雾底色 + 边缘折射与高光（白雾版）
+    // 图样胶囊液态玻璃气泡：全圆角胶囊 + 无色清透轻柔磨砂 + 锐利银白高光边
+    glass.capsuleMode = YES;
     glass.lensClearCenterMode = NO;
-    CGFloat fogAlpha = MAX(0.16, MIN(0.46, gPrefs.bubbleBgAlpha + 0.04));
+    CGFloat pillAlpha = MAX(0.06, MIN(0.24, gPrefs.bubbleBgAlpha * 0.48));
     UIColor *tint = isOutgoing
-        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, fogAlpha)
-        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, fogAlpha);
+        ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, pillAlpha)
+        : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, pillAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.78, wcl_normalizedRefraction());
-    glass.blurRadius = MAX(2.6, gPrefs.blurRadius);
-    glass.transparentMode = gPrefs.transparentMode;
+    glass.refractionNorm = MAX(0.84, wcl_normalizedRefraction());
+    glass.blurRadius = 1.5;
+    glass.transparentMode = YES;
     glass.meshEnabled = YES;
-    glass.maxCornerRadius = isPay ? 22.0 : 20.0;
+    glass.maxCornerRadius = isPay ? 22.0 : 24.0;
     [glass applyBackdropEffectsIfNeeded];
 // 自动检测微信长文字/长网址拆分的上/中/下分段（优先读取 SubViewModel，其次按贴边几何判断）
     WCLBubbleSegment segMode = WCLBubbleSegmentSingle;
@@ -7123,10 +6905,6 @@ static void wcl_initHooks(void) {
         WCDSwizzleInstanceMethod(navCtrlCls, @selector(popViewControllerAnimated:), @selector(wcl_popViewControllerAnimated:));
         WCDSwizzleInstanceMethod(navCtrlCls, @selector(popToViewController:animated:), @selector(wcl_popToViewController:animated:));
         WCDSwizzleInstanceMethod(navCtrlCls, @selector(popToRootViewControllerAnimated:), @selector(wcl_popToRootViewControllerAnimated:));
-
-        // 1.6 全局消息/列表动画 (8种动画)
-        WCDSwizzleInstanceMethod([UITableView class], @selector(reloadData), @selector(wcl_animReloadData));
-        WCDSwizzleInstanceMethod([UITableViewCell class], @selector(prepareForReuse), @selector(wcl_animPrepareForReuse));
 
         // 2. 主页 Tab 控制器（全局背景 + 主页顶栏透明 + 顶栏渐变）
         wcl_hookVoidNoArgMethod("UINavigationBar", @selector(layoutSubviews), (IMP)wcl_navBarLayoutSubviews, (IMP *)&orig_navBarLayoutSubviews);
