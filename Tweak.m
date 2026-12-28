@@ -6,12 +6,12 @@
 #import <stdlib.h>
 
 // LiquidGlass 3.3 — 悬浮椭圆底栏 (原背景透明 + 修复双排底栏 + 顶栏遮罩透明 + 全页面切换动画)，保留其余全部功能。
-// Build-155 (图样胶囊气泡+输入框) | 作者：loveyoudwg 淡
+// Build-156 (磨砂透底胶囊气泡+输入框，去两边玻璃反光) | 作者：loveyoudwg 淡
 
 #ifndef WCL_BUILD_NUMBER
-#define WCL_BUILD_NUMBER "155"
+#define WCL_BUILD_NUMBER "156"
 #endif
-#define WCL_VERSION_SUBTITLE "tweak-v16-胶囊液态版  build-" WCL_BUILD_NUMBER "  作者：loveyoudwg 淡"
+#define WCL_VERSION_SUBTITLE "tweak-v16-磨砂胶囊版  build-" WCL_BUILD_NUMBER "  作者：loveyoudwg 淡"
 
 #pragma mark - Mesh Transform Structs (64-bit arm64 / arm64e)
 
@@ -1383,12 +1383,17 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
     CGFloat scale = MAX([UIScreen mainScreen].scale, 2.0);
 
     BOOL isInputGlass = (self.tag == kWCLInputGlassTag);
-    CGFloat topAlpha = self.lensClearCenterMode
-        ? (dark ? 0.05 : 0.09) * r
-        : (dark ? (isInputGlass ? 0.16 : 0.10) : (isInputGlass ? 0.30 : 0.22)) * r;
-    CGFloat botShade = self.lensClearCenterMode
-        ? (dark ? 0.08 : 0.03)
-        : (dark ? (isInputGlass ? 0.22 : 0.16) : (isInputGlass ? 0.09 : 0.06));
+    BOOL isChatFrostPill = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLVoiceTransGlassTag || isInputGlass);
+    CGFloat topAlpha = isChatFrostPill
+        ? (dark ? 0.04 : 0.07)
+        : (self.lensClearCenterMode
+            ? (dark ? 0.05 : 0.09) * r
+            : (dark ? 0.10 : 0.22) * r);
+    CGFloat botShade = isChatFrostPill
+        ? (dark ? 0.05 : 0.02)
+        : (self.lensClearCenterMode
+            ? (dark ? 0.08 : 0.03)
+            : (dark ? 0.16 : 0.06));
     CGFloat arcAlpha = (dark ? 0.42 : 0.82) * r;
 
     [CATransaction begin];
@@ -1683,11 +1688,12 @@ typedef NS_ENUM(NSInteger, WCLBubbleSegment) {
         self.bottomShadeLayer.frame = self.clipLayer.bounds;
         self.bottomShadeLayer.hidden = !showBottomShade;
 
-        // 仅在完整气泡或长消息上段绘制顶部左右月牙高光
-        BOOL isInputGlass = NO;
+        // 聊天气泡与输入框采用纯净磨砂透底，去掉左右两角玻璃月牙反光
+        BOOL isChatFrostPill = (self.tag == kWCLBubbleGlassTag || self.tag == kWCLVoiceTransGlassTag || self.tag == kWCLInputGlassTag);
+        BOOL isInputGlass = isChatFrostPill;
         self.cornerGlossLayer.frame = self.clipLayer.bounds;
         self.directionalGlossLayer.frame = self.clipLayer.bounds;
-        self.cornerGlossLayer.hidden = !showTopGloss;
+        self.cornerGlossLayer.hidden = (!showTopGloss || isChatFrostPill);
         CGFloat w = CGRectGetWidth(self.clipLayer.bounds);
         CGFloat arcR = MAX(4.0, radius - 2.5);
         UIBezierPath *glossPath = [UIBezierPath bezierPath];
@@ -5273,17 +5279,17 @@ static void wcl_growLayoutSubviews(UIView *self, SEL _cmd) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    // 图样胶囊液态玻璃输入框：全圆角胶囊 + 丝滑轻透白玻璃 + 锐利亮白高光边
+    // 磨砂透底胶囊输入框：全圆角胶囊 + 细腻磨砂透底 + 干净白边（无两边玻璃反光与网格扭曲）
     glass.capsuleMode = YES;
     glass.maxCornerRadius = 24.0;
     glass.lensClearCenterMode = NO;
-    CGFloat inputPillAlpha = MAX(0.14, MIN(0.32, gPrefs.bubbleBgAlpha * 0.80));
+    CGFloat inputPillAlpha = MAX(0.16, MIN(0.36, gPrefs.bubbleBgAlpha * 0.88));
     UIColor *inputPillTint = wcl_dynamicPair([UIColor whiteColor], [UIColor colorWithWhite:0.16 alpha:1.0], inputPillAlpha);
     [glass syncWithGlobalParams:inputPillTint];
-    glass.refractionNorm = MAX(0.84, wcl_normalizedRefraction());
-    glass.blurRadius = 2.0;
+    glass.refractionNorm = 0.55;
+    glass.blurRadius = MAX(3.2, gPrefs.blurRadius);
     glass.transparentMode = YES;
-    glass.meshEnabled = YES;
+    glass.meshEnabled = NO;
     [glass applyBackdropEffectsIfNeeded];
     CGRect target = self.bounds;
     if (!CGRectEqualToRect(glass.frame, target)) {
@@ -6028,18 +6034,18 @@ static void wcl_updateVoiceTransGlass(UIView *cellView, UIView *voiceBgImg, CGRe
     wcl_removeVoiceTransGlasses(cellView, glass, 0);
 
     if (glass.hidden) glass.hidden = NO;
-    // 图样胶囊液态玻璃气泡：全圆角胶囊 + 无色清透轻柔磨砂 + 锐利银白高光边
+    // 磨砂透底胶囊气泡：全圆角胶囊 + 细腻磨砂透底 + 干净细白边（无两边玻璃反光与网格扭曲）
     glass.capsuleMode = YES;
     glass.lensClearCenterMode = NO;
-    CGFloat pillAlpha = MAX(0.06, MIN(0.24, gPrefs.bubbleBgAlpha * 0.48));
+    CGFloat pillAlpha = MAX(0.10, MIN(0.28, gPrefs.bubbleBgAlpha * 0.65));
     UIColor *tint = isOutgoing
         ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, pillAlpha)
         : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, pillAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.84, wcl_normalizedRefraction());
-    glass.blurRadius = 1.5;
+    glass.refractionNorm = 0.55;
+    glass.blurRadius = MAX(2.8, gPrefs.blurRadius);
     glass.transparentMode = YES;
-    glass.meshEnabled = YES;
+    glass.meshEnabled = NO;
     glass.maxCornerRadius = 24.0;
     glass.segmentMode = WCLBubbleSegmentSingle;
     [glass applyBackdropEffectsIfNeeded];
@@ -6153,18 +6159,18 @@ static void wcl_updateBubbleGlass(UIView *cellView) {
     }
     if (glass.hidden) glass.hidden = NO;
 
-    // 图样胶囊液态玻璃气泡：全圆角胶囊 + 无色清透轻柔磨砂 + 锐利银白高光边
+    // 磨砂透底胶囊气泡：全圆角胶囊 + 细腻磨砂透底 + 干净细白边（无两边玻璃反光与网格扭曲）
     glass.capsuleMode = YES;
     glass.lensClearCenterMode = NO;
-    CGFloat pillAlpha = MAX(0.06, MIN(0.24, gPrefs.bubbleBgAlpha * 0.48));
+    CGFloat pillAlpha = MAX(0.10, MIN(0.28, gPrefs.bubbleBgAlpha * 0.65));
     UIColor *tint = isOutgoing
         ? wcl_dynamicPair(gBubbleOutLightBg, gBubbleOutDarkBg, pillAlpha)
         : wcl_dynamicPair(gBubbleInLightBg, gBubbleInDarkBg, pillAlpha);
     [glass syncWithGlobalParams:tint];
-    glass.refractionNorm = MAX(0.84, wcl_normalizedRefraction());
-    glass.blurRadius = 1.5;
+    glass.refractionNorm = 0.55;
+    glass.blurRadius = MAX(2.8, gPrefs.blurRadius);
     glass.transparentMode = YES;
-    glass.meshEnabled = YES;
+    glass.meshEnabled = NO;
     glass.maxCornerRadius = isPay ? 22.0 : 24.0;
     [glass applyBackdropEffectsIfNeeded];
 // 自动检测微信长文字/长网址拆分的上/中/下分段（优先读取 SubViewModel，其次按贴边几何判断）
